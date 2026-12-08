@@ -1,0 +1,260 @@
+// The main loop: the game reads the keyboard, steps the match and draws the world.
+
+import { KICK, MATCH, PITCH, PLAYER } from './config.js';
+import { createRandom } from './random.js';
+import { createInput, KEYMAP } from './input.js';
+import { createAudio } from './audio.js';
+import { commentate, scorerLines } from './commentary.js';
+import { createMatch, clubOf, EVENT, PHASE, stepMatch, switchControlled } from './match.js';
+import { drawGame, drawSidePanel, project, scaleFor } from './render.js';
+import { SCREEN, drawFullTime, drawHalfTime, drawTitle } from './screens.js';
+import { dist } from './geometry.js';
+
+const FIXED_STEP = 1 / 120;
+
+export function startGame(canvas, options = {}) {
+  const ctx = canvas.getContext('2d');
+  const input = createInput(canvas.ownerDocument.defaultView ?? globalThis);
+  const audio = createAudio();
+  const seed = options.seed ?? 1;
+  const random = createRandom(seed);
+
+  let state = createMatch(seed);
+  let screen = SCREEN.TITLE;
+  let paused = false;
+  let accumulator = 0;
+  let lastTime = 0;
+  let running = true;
+  let previousEvent = null;
+  let commentary = '';
+  let commentaryTimer = 0;
+  // How long the shoot key has been held, which is how hard the shot is.
+  let shootHold = 0;
+  let charge = 0;
+
+  /** Fit the canvas to the window and return the size we draw at. */
+  function resize() {
+    const ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
+    const w = canvas.clientWidth || globalThis.innerWidth;
+    const h = canvas.clientHeight || globalThis.innerHeight;
+    canvas.width = Math.round(w * ratio);
+    canvas.height = Math.round(h * ratio);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    return { width: w, height: h };
+  }
+
+  let size = resize();
+  const onResize = () => {
+    size = resize();
+  };
+  globalThis.addEventListener('resize', onResize);
+
+  /** The input for the human's player, read from the keyboard and the mouse. */
+  function humanInput() {
+    const move = input.move();
+    const p = state.controlled;
+    const action = p ? p.action : 'move';
+    const result = {
+      x: move.x,
+      y: move.y,
+      sprint: input.sprint(),
+      action: 'move',
+      aim: p ? p.aim : { x: 0, y: 0 },
+    };
+    if (p) {
+      if (input.down.has('Space')) {
+        result.action = 'shoot';
+        p.charge = charge;
+        result.aim = aimPoint();
+      } else if (input.down.has('KeyJ') || (input.down.has('KeyA') && move.x === 0 && move.y === 0)) {
+        result.action = 'pass';
+      } else if (input.down.has('KeyK') || (input.down.has('KeyS') && move.x === 0 && move.y === 0)) {
+        result.action = 'clear';
+      }
+    }
+    return result;
+  }
+
+  /** Where the human is aiming: the mouse on the pitch, or the goal the player faces. */
+  function aimPoint() {
+    const p = state.controlled;
+    if (!p) return { x: PITCH.width, y: PITCH.height / 2 };
+    const attackingRight = p.team === 'home';
+    if (input.state.hasAim) return input.state.aim;
+    return { x: attackingRight ? PITCH.width : 0, y: PITCH.height / 2 };
+  }
+
+  /** Turn the mouse's position on the canvas into a point on the pitch. */
+  function onPointerMove(event) {
+    const rect = canvas.getBoundingClientRect();
+    const scale = scaleFor(size.width, size.height);
+    // The projection runs backwards: the canvas' x grows right and the pitch's x does too.
+    const worldW = PITCH.width + PITCH.margin * 2;
+    const originX = (size.width - worldW * scale) / 2;
+    const worldH = PITCH.height + PITCH.margin * 2;
+    const originY = 92 + (size.height - 92 - worldH * scale) / 2;
+    const px = (event.clientX - rect.left - originX) / scale - PITCH.margin;
+    const py = (event.clientY - rect.top - originY) / scale - PITCH.margin;
+    input.state.aim = { x: px, y: py };
+    input.state.hasAim = true;
+  }
+  canvas.addEventListener('pointermove', onPointerMove);
+
+  /** A key that starts the game or ends it. */
+  function handleKeys() {
+    if (input.tapped(KEYMAP.pause) && screen === SCREEN.PLAY) {
+      paused = !paused;
+    }
+    if (screen === SCREEN.TITLE) {
+      if (input.tapped(KEYMAP.shoot) || input.tapped(KEYMAP.pass)) {
+        screen = SCREEN.PLAY;
+        audio.startCrowd();
+        audio.bell();
+      }
+    } else if (screen === SCREEN.FULL) {
+      if (input.tapped(KEYMAP.restart)) {
+        state = createMatch(seed);
+        previousEvent = null;
+        commentary = '';
+        screen = SCREEN.PLAY;
+        audio.bell();
+      }
+    }
+    if (screen === SCREEN.PLAY) {
+      if (input.tapped(KEYMAP.switch)) {
+        switchControlled(state);
+      }
+    }
+  }
+
+  /** The sound and the words for whatever just happened in the match. */
+  function reactToEvents() {
+    const event = state.lastEvent;
+    if (event === previousEvent) return;
+    if (event === EVENT.GOAL) {
+      audio.cheer(1);
+      audio.fanfare();
+    } else if (event === EVENT.POST) {
+      audio.post();
+      audio.cheer(0.45);
+    } else if (event === EVENT.SHOT) {
+      audio.kick(0.85);
+    } else if (event === EVENT.PASS) {
+      audio.kick(0.35);
+    } else if (event === EVENT.WHISTLE) {
+      audio.whistle();
+    }
+    previousEvent = event;
+  }
+
+  /** One frame: the keys, the match, the words and the drawing. */
+  function frame(now) {
+    if (!running) return;
+    const seconds = now / 1000;
+    let dt = lastTime === 0 ? 0 : seconds - lastTime;
+    lastTime = seconds;
+    if (dt > 0.25) dt = 0.25;
+
+    handleKeys();
+
+    // The shoot key's charge: hold it and the shot goes further.
+    if (input.down.has('Space')) {
+      shootHold = Math.min(shootHold + dt, KICK.chargeTime);
+      charge = shootHold / KICK.chargeTime;
+    } else {
+      shootHold = 0;
+      charge = 0;
+    }
+
+    if (screen === SCREEN.PLAY && !paused) {
+      accumulator += dt;
+      let steps = 0;
+      while (accumulator >= FIXED_STEP && steps < 40) {
+        stepMatch(state, FIXED_STEP, humanInput());
+        accumulator -= FIXED_STEP;
+        steps += 1;
+      }
+      reactToEvents();
+      const line = commentate(state, random, previousEvent);
+      if (line) {
+        commentary = line;
+        commentaryTimer = 3.4;
+      }
+      if (state.phase === PHASE.FULL_TIME && state.banner && state.banner.timer > 998) {
+        screen = SCREEN.FULL;
+        audio.whistle();
+        audio.fanfare();
+      }
+      if (state.phase === PHASE.HALF_TIME && screen === SCREEN.PLAY) {
+        // The half-time card is drawn over the pitch for a moment.
+        commentaryTimer = 0;
+      }
+    }
+
+    commentaryTimer = Math.max(0, commentaryTimer - dt);
+
+    draw(size, seconds);
+    input.endFrame();
+    requestAnimationFrame(frame);
+  }
+
+  /** Draw everything for one frame. */
+  function draw(size, time) {
+    drawGame(ctx, state, size.width, size.height, time);
+    drawSidePanel(ctx, state, size.width, size.height, screen === SCREEN.PLAY);
+
+    // The commentary, in a box above the bottom of the screen.
+    if (commentaryTimer > 0 && screen === SCREEN.PLAY) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, commentaryTimer);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '500 17px "Arial Narrow", Arial, sans-serif';
+      const w = Math.min(size.width - 80, 720);
+      const x = (size.width - w) / 2;
+      const y = size.height - 42;
+      ctx.fillStyle = 'rgba(4,10,18,0.80)';
+      ctx.fillRect(x, y - 17, w, 34);
+      ctx.fillStyle = '#dbe9f6';
+      ctx.fillText(commentary, size.width / 2, y);
+      ctx.restore();
+    }
+
+    if (screen === SCREEN.TITLE) {
+      drawTitle(ctx, state, size.width, size.height, time);
+    } else if (screen === SCREEN.FULL) {
+      drawFullTime(ctx, state, size.width, size.height, scorerLines(state), time);
+    } else if (paused) {
+      ctx.save();
+      ctx.globalAlpha = 0.8;
+      ctx.fillStyle = '#040a12';
+      ctx.fillRect(0, 0, size.width, size.height);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#f2f7fc';
+      ctx.font = '800 56px "Arial Narrow", Arial, sans-serif';
+      ctx.fillText('PAUSED', size.width / 2, size.height / 2);
+      ctx.fillStyle = '#9fc3dd';
+      ctx.font = '500 18px "Arial Narrow", Arial, sans-serif';
+      ctx.fillText('Press P to carry on', size.width / 2, size.height / 2 + 42);
+      ctx.restore();
+    }
+  }
+
+  // The first frame.
+  requestAnimationFrame(frame);
+
+  return {
+    /** Stop the game and let go of the listeners. */
+    destroy() {
+      running = false;
+      globalThis.removeEventListener('resize', onResize);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      input.destroy();
+    },
+    /** The state of the match, for the screenshot scenes and the tests. */
+    get state() {
+      return state;
+    },
+  };
+}

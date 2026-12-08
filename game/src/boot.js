@@ -1,0 +1,50 @@
+// The page: it starts the game, and it can also be asked for a still frame of a named scene,
+// which is how the screenshots are taken.
+
+import { startGame } from './main.js';
+import { stageShot } from './shots.js';
+import { createMatch, stepMatch } from './match.js';
+import { drawGame } from './render.js';
+import { SCREEN, drawFullTime, drawTitle } from './screens.js';
+import { scorerLines } from './commentary.js';
+
+const canvas = document.getElementById('game');
+const boot = document.getElementById('boot');
+const status = document.getElementById('status');
+const params = new URLSearchParams(location.search);
+const scene = params.get('shot');
+
+if (scene) {
+  // A still frame: the scene is played forward with the autopilot and then drawn once.
+  drawScene(scene, params.get('seed') ? Number(params.get('seed')) : 1);
+} else {
+  if (boot) boot.remove();
+  const game = startGame(canvas, { seed: 1 });
+  // The screen readers get told what is going on.
+  status.textContent = 'Harbour Light: the match is ready. Press Space to kick off.';
+  globalThis.__harbourLight = game;
+}
+
+/** Play a named scene forward and draw it once. */
+function drawScene(name, seed) {
+  const ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
+  const w = canvas.clientWidth || globalThis.innerWidth;
+  const h = canvas.clientHeight || globalThis.innerHeight;
+  canvas.width = Math.round(w * ratio);
+  canvas.height = Math.round(h * ratio);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+
+  const { state, screen } = stageShot(name, seed);
+  drawGame(ctx, state, w, h, 12.5);
+
+  if (screen === 'title') {
+    drawTitle(ctx, state, w, h, 12.5);
+  } else if (screen === 'full') {
+    drawFullTime(ctx, state, w, h, scorerLines(state), 12.5);
+  }
+
+  if (boot) boot.remove();
+  // The frame is ready: the screenshot script waits for this.
+  document.body.dataset.shotReady = '1';
+}
