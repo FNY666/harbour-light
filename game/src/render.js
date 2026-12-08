@@ -47,6 +47,22 @@ export function layoutFor(width, height) {
   };
 }
 
+/**
+ * A colour darkened by the evening: the grass and the stands lose the light as the clock
+ * runs down, so the same colour at half-time is a darker colour at full time.
+ */
+function shade(hex, light) {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  // The darkest the grass gets is a fifth of its dusk brightness.
+  const k = 1 - 0.55 * light;
+  return `rgb(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)})`;
+}
+
 /** Where a point on the pitch lands on the canvas. */
 export function project(x, y, scale, width, height) {
   const { originX, originY } = layoutFor(width, height);
@@ -62,43 +78,83 @@ export function project(x, y, scale, width, height) {
 export function drawGame(ctx, state, width, height, time, opts = {}) {
   ctx.save();
   ctx.clearRect(0, 0, width, height);
-  drawNight(ctx, width, height);
-  drawStands(ctx, state, width, height, time);
-  drawPitch(ctx, width, height, time);
+  const light = lightOf(state);
+  drawSky(ctx, width, height, light);
+  drawStands(ctx, state, width, height, time, light);
+  drawPitch(ctx, width, height, time, light);
   drawGoals(ctx, width, height);
   if (state.phase === 'shootout') drawShootout(ctx, state, width, height);
   drawBallShadow(ctx, state.ball, width, height);
   drawPlayers(ctx, state, width, height, time);
+  // The evening over the whole ground: the players, the ball and the goals all lose the
+  // light together, the way they would under a sky that is going dark.
+  drawEvening(ctx, width, height, light);
+  // The ball is drawn after the darkening, because the floodlights reach the ball itself:
+  // it is the brightest thing on the pitch and has to stay that way.
+  drawBall(ctx, state.ball, width, height);
   drawAim(ctx, state, width, height, opts.aim);
   drawPowerArc(ctx, state, width, height, opts.charge);
-  drawBall(ctx, state.ball, width, height);
   drawHud(ctx, state, width, height, time);
   drawBanner(ctx, state, width, height, time);
   ctx.restore();
 }
 
-/** The night sky and the floodlight glow. */
-function drawNight(ctx, width, height) {
+/** The darkening of the evening, laid over the ground. */
+function drawEvening(ctx, width, height, light) {
+  if (light <= 0.01) return;
+  const { originX, originY, scale } = layoutFor(width, height);
+  const w = (PITCH.width + PITCH.margin * 2) * scale;
+  const h = (PITCH.height + PITCH.margin * 2) * scale;
+  ctx.save();
+  ctx.fillStyle = `rgba(4,9,22,${(light * 0.46).toFixed(3)})`;
+  ctx.fillRect(originX, originY, w, h);
+  ctx.restore();
+}
+
+/**
+ * How far through the evening the match is: 0 at kick-off, 1 at the final whistle.
+ *
+ * The match is played at dusk and the sky darkens as the clock runs down, so the light on
+ * the pitch says how much of the game is left without anyone having to read the clock.
+ */
+export function lightOf(state) {
+  const total = MATCH.durationSec || 1;
+  const spent = clamp((total - (state.clock ?? total)) / total, 0, 1);
+  // The sky starts at dusk and reaches full night by the final whistle.
+  return clamp(spent * 1.15, 0, 1);
+}
+
+/** The sky at a given point in the evening, and the floodlights that come on with it. */
+function drawSky(ctx, width, height, light) {
+  // The sky goes from a deep blue dusk to the black of a floodlit night.
+  const dusk = [0.09, 0.16, 0.26];
+  const night = [0.02, 0.04, 0.08];
+  const mix = (a, b, t) => Math.round(a + (b - a) * t);
+  const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
+  const top = dusk.map((v, i) => mix(v, night[i], light));
+  const bottom = dusk.map((v, i) => mix(v + 0.06, night[i] + 0.02, light));
+
   const sky = ctx.createLinearGradient(0, 0, 0, height);
-  sky.addColorStop(0, '#040a13');
-  sky.addColorStop(0.5, '#08131f');
-  sky.addColorStop(1, '#040a12');
+  sky.addColorStop(0, rgb(top));
+  sky.addColorStop(0.55, rgb(bottom));
+  sky.addColorStop(1, rgb(top.map((v) => Math.round(v * 0.7))));
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, width, height);
 
-  // Four floodlights at the corners of the ground, and their haze.
+  // The floodlights come on as the light goes, and their haze grows with it.
   const lights = [
     [0.04, 0.12],
     [0.96, 0.12],
     [0.04, 0.9],
     [0.96, 0.9],
   ];
+  const strength = 0.05 + 0.16 * light;
   for (const [fx, fy] of lights) {
     const x = fx * width;
     const y = fy * height;
     const glow = ctx.createRadialGradient(x, y, 0, x, y, width * 0.5);
-    glow.addColorStop(0, 'rgba(200,228,255,0.16)');
-    glow.addColorStop(0.45, 'rgba(160,200,240,0.05)');
+    glow.addColorStop(0, `rgba(200,228,255,${strength.toFixed(3)})`);
+    glow.addColorStop(0.45, `rgba(160,200,240,${(strength * 0.31).toFixed(3)})`);
     glow.addColorStop(1, 'rgba(160,200,240,0)');
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, width, height);
@@ -113,7 +169,7 @@ function drawNight(ctx, width, height) {
  * The stands: a terrace of people all round the ground, built from a deterministic hash of
  * the seat's place, so the crowd is the same crowd every frame and it waves a little.
  */
-function drawStands(ctx, state, width, height, time) {
+function drawStands(ctx, state, width, height, time, light = 0) {
   const { originX, originY, scale } = layoutFor(width, height);
   const worldW = (PITCH.width + PITCH.margin * 2) * scale;
   const worldH = (PITCH.height + PITCH.margin * 2) * scale;
@@ -124,7 +180,7 @@ function drawStands(ctx, state, width, height, time) {
 
   // The terrace floor: everything outside the pitch's own run-off.
   ctx.save();
-  ctx.fillStyle = GROUND.stand;
+  ctx.fillStyle = shade(GROUND.stand, light);
   ctx.fillRect(0, VIEW.hudHeight, width, height - VIEW.hudHeight);
   ctx.beginPath();
   ctx.rect(left, top, worldW, worldH);
@@ -140,7 +196,7 @@ function drawStands(ctx, state, width, height, time) {
     const seed = Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1;
     const wave = Math.sin(time * 1.6 + x * 0.014 + y * 0.02) * 1.3;
     ctx.globalAlpha = 0.45 + seed * 0.45;
-    ctx.fillStyle = seed > 0.5 ? GROUND.crowdA : GROUND.crowdB;
+    ctx.fillStyle = shade(seed > 0.5 ? GROUND.crowdA : GROUND.crowdB, light);
     ctx.beginPath();
     ctx.arc(x + (row % 2 === 0 ? 0 : step / 2), y + wave, 2.2, 0, Math.PI * 2);
     ctx.fill();
@@ -192,7 +248,7 @@ function drawStands(ctx, state, width, height, time) {
 }
 
 /** The pitch itself: the mown stripes, the lines and the goals' shadows. */
-function drawPitch(ctx, width, height, time) {
+function drawPitch(ctx, width, height, time, light = 0) {
   const { scale, originX, originY } = layoutFor(width, height);
   const tl = project(0, 0, scale, width, height);
   const br = project(PITCH.width, PITCH.height, scale, width, height);
@@ -200,25 +256,27 @@ function drawPitch(ctx, width, height, time) {
   const pitchH = br.y - tl.y;
 
   // The grass beyond the touchlines, a darker shade.
-  ctx.fillStyle = GROUND.turfEdge;
+  ctx.fillStyle = shade(GROUND.turfEdge, light);
   ctx.fillRect(originX, originY, (PITCH.width + PITCH.margin * 2) * scale, (PITCH.height + PITCH.margin * 2) * scale);
 
-  // The mown stripes.
+  // The mown stripes. The grass darkens as the light goes, and the stripes keep their
+  // contrast, because the floodlights are what keeps the pitch readable at night.
   const stripes = 8;
   for (let i = 0; i < stripes; i += 1) {
-    ctx.fillStyle = i % 2 === 0 ? GROUND.turfA : GROUND.turfB;
+    ctx.fillStyle = shade(i % 2 === 0 ? GROUND.turfA : GROUND.turfB, light);
     const sh = pitchH / stripes;
     ctx.fillRect(tl.x, tl.y + i * sh, pitchW, sh + 0.6);
   }
 
-  // A soft light from the floodlights, brightest in the middle.
-  const light = ctx.createRadialGradient(
+  // A soft light from the floodlights, brightest in the middle. It grows as the evening
+  // darkens, so the pitch is lit by its own lights at the end of the match.
+  const glow = ctx.createRadialGradient(
     tl.x + pitchW / 2, tl.y + pitchH / 2, 0,
     tl.x + pitchW / 2, tl.y + pitchH / 2, Math.max(pitchW, pitchH) * 0.72,
   );
-  light.addColorStop(0, GROUND.floodlight);
-  light.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = light;
+  glow.addColorStop(0, `rgba(200,232,255,${(0.05 + 0.17 * light).toFixed(3)})`);
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
   ctx.fillRect(tl.x, tl.y, pitchW, pitchH);
 
   // The lines.
@@ -692,11 +750,13 @@ function drawBall(ctx, ball, width, height) {
     ctx.restore();
   }
 
-  // The ball itself.
+  // The ball itself. Under the floodlights the ball is the brightest thing on the pitch,
+  // so it keeps its brightness as the evening comes on: a ball that could not be seen is
+  // a ball the player cannot follow.
   const grad = ctx.createRadialGradient(c.x - r * 0.35, c.y - r * 0.4, r * 0.1, c.x, c.y, r);
   grad.addColorStop(0, '#ffffff');
-  grad.addColorStop(0.6, '#e8ecf2');
-  grad.addColorStop(1, '#98a4b4');
+  grad.addColorStop(0.6, '#f2f6fb');
+  grad.addColorStop(1, '#b6c1cf');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
@@ -761,6 +821,17 @@ function drawHud(ctx, state, width, height, time) {
     ? 'PENALTIES'
     : state.half === 1 ? '1ST HALF' : '2ND HALF';
   ctx.fillText(state.phase === 'shootout' ? halfText : `${clockText}  ${halfText}`, cx, 68);
+
+  // The time of the evening, beside the clock: the match is played at dusk and the light
+  // goes as the clock runs down.
+  const light = lightOf(state);
+  if (state.phase !== 'shootout' && light > 0.12) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(255,214,140,0.85)';
+    ctx.font = '600 12px "Arial Narrow", Arial, sans-serif';
+    ctx.fillText(light > 0.72 ? 'NIGHTFALL' : 'DUSK', 20, h - 12);
+    ctx.textAlign = 'center';
+  }
 
   // The two clubs, either side.
   drawClubPlate(ctx, home, 20, 18, home.kit.shirt, home.kit.trim, state.humanTeam === 'home', 'left');

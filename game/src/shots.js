@@ -125,9 +125,12 @@ export function stageShot(name, seed = 1) {
 
   if (name === 'goal') {
     // The frame is caught just after a goal: the banner is up and the crowd is on its feet.
+    // The goal is scored in the second half, under the floodlights, so the frame shows the
+    // match at night with the light of the floodlights on the celebration.
     for (let i = 0; i < 60 * 220; i += 1) {
       stepMatch(state, STEP, autopilotInput(state));
-      if (state.phase === PHASE.GOAL) break;
+      if (state.half === 2 && state.phase === PHASE.GOAL) break;
+      if (state.phase === PHASE.FULL_TIME) break;
     }
     // The banner is held up for the frame.
     if (state.banner) state.banner.timer = 2.6;
@@ -180,8 +183,13 @@ export function stageShot(name, seed = 1) {
   }
 
   if (name === 'shot') {
-    // The match is played on, then a shot is struck and the frame is caught a moment later.
-    for (let i = 0; i < 40 / STEP; i += 1) stepMatch(state, STEP, autopilotInput(state));
+    // The match is played on into the second half, so the light has gone and the pitch is
+    // under its floodlights, which is the game the title names.
+    for (let i = 0; i < 60 * 200; i += 1) {
+      stepMatch(state, STEP, autopilotInput(state));
+      if (state.half === 2 && state.clock < 40) break;
+      if (state.phase === PHASE.FULL_TIME) break;
+    }
     // The shot is taken through the human's own input, because that is the code that
     // actually strikes the ball: setting the action alone is overwritten on the next tick.
     const taker = state.controlled;

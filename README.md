@@ -38,6 +38,10 @@ Then open <http://localhost:8080>.
 
 - **A real match.** Two halves of three minutes on the clock, the sides change ends
   at half-time, the clock runs down, and the full-time card names the scorers.
+- **Dusk to night.** The match is played at dusk and the sky darkens as the clock
+  runs down: the grass loses the light, the floodlights come up, and the ball stays
+  the brightest thing on the pitch. You can see how much of the game is left without
+  reading the clock.
 - **A penalty shootout.** A match that ends level goes to penalties: five kicks
   each, then sudden death. The keeper dives, the tally of the kicks taken so far
   is on the screen, and you take your own — aim with the mouse and strike with
