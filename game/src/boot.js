@@ -5,6 +5,7 @@ import { startGame } from './main.js';
 import { stageShot } from './shots.js';
 import { createMatch, stepMatch } from './match.js';
 import { drawGame } from './render.js';
+import { PITCH, targetGoalX } from './config.js';
 import { SCREEN, drawFullTime, drawTitle } from './screens.js';
 import { scorerLines } from './commentary.js';
 
@@ -36,7 +37,15 @@ function drawScene(name, seed) {
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
 
   const { state, screen } = stageShot(name, seed);
-  drawGame(ctx, state, w, h, 12.5);
+  // The still frames carry the same feedback the live game does: the aim arrow from the
+  // controlled player and the power of the shot being struck.
+  const opts = { aim: null, charge: 0 };
+  if (screen === 'play' && state.controlled) {
+    opts.aim = { x: targetGoalX(state, state.controlled.team), y: PITCH.height / 2 };
+    const p = state.controlled;
+    opts.charge = p.action === 'shoot' ? (p.charge ?? 0) : 0;
+  }
+  drawGame(ctx, state, w, h, 12.5, opts);
 
   if (screen === 'title') {
     drawTitle(ctx, state, w, h, 12.5);

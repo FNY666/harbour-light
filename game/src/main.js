@@ -288,7 +288,14 @@ export function startGame(canvas, options = {}) {
 
   /** Draw everything for one frame. */
   function draw(size, time) {
-    drawGame(ctx, state, size.width, size.height, time);
+    const opts = { aim: null, charge: 0 };
+    if (screen === SCREEN.PLAY && state.controlled) {
+      // The arrow follows the mouse when the mouse is on the pitch, and otherwise points
+      // at the goal the player is attacking.
+      opts.aim = aimPoint();
+      opts.charge = charge;
+    }
+    drawGame(ctx, state, size.width, size.height, time, opts);
     drawSidePanel(ctx, state, size.width, size.height, screen === SCREEN.PLAY);
 
     // The commentary, in a box above the bottom of the screen.
@@ -342,6 +349,10 @@ export function startGame(canvas, options = {}) {
     /** The state of the match, for the screenshot scenes and the tests. */
     get state() {
       return state;
+    },
+    /** How hard the shot is at this moment, from 0 to 1. */
+    get charge() {
+      return charge;
     },
   };
 }

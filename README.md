@@ -25,8 +25,8 @@ Then open <http://localhost:8080>.
 | Key | Action |
 | --- | --- |
 | Arrow keys / `W` `A` `S` `D` | Move the player you control |
-| Mouse | Aim — the shot and the pass go where you point |
-| `Space` | Shoot (hold it to power the shot up, then let go) |
+| Mouse | Aim — the shot and the pass go where you point. A dotted arrow shows the line |
+| `Space` | Shoot (hold it to power the shot up — the arc around the player shows how hard — then let go) |
 | `J` | Pass — to where the mouse points, or to the team-mate ahead of you |
 | `K` | Clear the ball up the pitch |
 | `Shift` | Sprint (drains stamina) |
@@ -57,6 +57,10 @@ Then open <http://localhost:8080>.
 - **Feel.** The crowd's murmur rises as the ball gets near a goal and roars when
   it crosses the line; the whistle is a real whistle; the commentary names the
   scorer; the shot that hits the post rings the frame.
+- **Aiming you can see.** A dotted arrow runs from the player you control to
+  the point the mouse is over, and the shot's power shows as an arc that fills
+  up around the player while you hold the key, so a shot can be shaped before
+  it is taken.
 
 ## The source
 

@@ -49,7 +49,7 @@ export function project(x, y, scale, width, height) {
 /**
  * Draw the whole scene.
  */
-export function drawGame(ctx, state, width, height, time) {
+export function drawGame(ctx, state, width, height, time, opts = {}) {
   ctx.save();
   ctx.clearRect(0, 0, width, height);
   drawNight(ctx, width, height);
@@ -58,6 +58,8 @@ export function drawGame(ctx, state, width, height, time) {
   drawGoals(ctx, width, height);
   drawBallShadow(ctx, state.ball, width, height);
   drawPlayers(ctx, state, width, height, time);
+  drawAim(ctx, state, width, height, opts.aim);
+  drawPowerArc(ctx, state, width, height, opts.charge);
   drawBall(ctx, state.ball, width, height);
   drawHud(ctx, state, width, height, time);
   drawBanner(ctx, state, width, height, time);
@@ -393,6 +395,96 @@ function drawBallShadow(ctx, ball, width, height) {
 const BALL_SHADOW_R = 0.72;
 
 /** The players: a shirt, a number, a head, and a ring under the one the human plays. */
+/**
+ * Where the human is aiming: a dotted arrow from the controlled player towards the point
+ * the mouse is over, so the shot can be shaped before it is taken.
+ */
+function drawAim(ctx, state, width, height, aim) {
+  const p = state.controlled;
+  if (!p || !aim) return;
+  const { scale } = layoutFor(width, height);
+  const from = project(p.x, p.y, scale, width, height);
+  const to = project(aim.x, aim.y, scale, width, height);
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  // Too short to mean anything: the arrow would be a dot on the player's own shirt.
+  if (len < 26) return;
+
+  const ux = dx / len;
+  const uy = dy / len;
+  const tail = Math.min(len - 10, 120);
+  const headX = from.x + ux * tail;
+  const headY = from.y + uy * tail;
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,225,90,0.55)';
+  ctx.lineWidth = Math.max(1.4, 0.13 * scale);
+  ctx.setLineDash([6, 7]);
+  ctx.beginPath();
+  ctx.moveTo(from.x + ux * 12, from.y + uy * 12);
+  ctx.lineTo(headX, headY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // The head of the arrow.
+  const wing = Math.max(4, 0.32 * scale);
+  ctx.fillStyle = 'rgba(255,225,90,0.75)';
+  ctx.beginPath();
+  ctx.moveTo(headX + ux * wing * 1.4, headY + uy * wing * 1.4);
+  ctx.lineTo(headX - uy * wing - ux * wing * 0.5, headY + ux * wing - uy * wing * 0.5);
+  ctx.lineTo(headX + uy * wing - ux * wing * 0.5, headY - ux * wing - uy * wing * 0.5);
+  ctx.closePath();
+  ctx.fill();
+
+  // A ring where the shot is being aimed.
+  ctx.strokeStyle = 'rgba(255,225,90,0.45)';
+  ctx.lineWidth = Math.max(1.2, 0.1 * scale);
+  ctx.beginPath();
+  ctx.arc(to.x, to.y, Math.max(4, 0.5 * scale), 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * How hard the shot is: an arc that fills up around the controlled player while the shoot
+ * key is held, so the power of a shot is visible before the ball is struck.
+ */
+function drawPowerArc(ctx, state, width, height, charge) {
+  if (!charge) return;
+  const p = state.controlled;
+  if (!p) return;
+  const { scale } = layoutFor(width, height);
+  const c = project(p.x, p.y, scale, width, height);
+  const r = PLAYER.radius * scale * 1.7;
+  const level = Math.max(0, Math.min(1, charge));
+
+  ctx.save();
+  // The empty track the arc fills.
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = Math.max(2, 0.18 * scale);
+  ctx.beginPath();
+  ctx.arc(c.x, c.y, r, -Math.PI / 2, Math.PI * 1.5);
+  ctx.stroke();
+
+  // The fill: green for a soft shot, red for a rocket.
+  const hot = level > 0.66;
+  ctx.strokeStyle = hot ? '#ff5a4b' : level > 0.33 ? '#ffb03a' : '#7fe08a';
+  ctx.lineWidth = Math.max(2, 0.18 * scale);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(c.x, c.y, r, -Math.PI / 2, -Math.PI / 2 + level * Math.PI * 2);
+  ctx.stroke();
+
+  // The word, so the number of the shot's power is not only a colour.
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 ${Math.max(9, Math.round(0.55 * scale))}px "Arial Narrow", Arial, sans-serif`;
+  ctx.fillStyle = hot ? '#ffd9d4' : '#eaf2fb';
+  ctx.fillText(`${Math.round(level * 100)}%`, c.x, c.y - r - 9);
+  ctx.restore();
+}
+
 function drawPlayers(ctx, state, width, height, time) {
   // The far side of the pitch first, then the near side, so the depth reads.
   const order = [...state.players].sort((a, b) => a.y - b.y);
@@ -661,7 +753,7 @@ function drawBanner(ctx, state, width, height, time) {
 }
 
 /** The panel on the right of the screen: the player's stamina and the statistics. */
-export function drawSidePanel(ctx, state, width, height, controlsVisible) {
+export function drawSidePanel(ctx, state, width, height, controlsVisible, charge = 0) {
   if (!controlsVisible) return;
   const p = state.controlled;
   if (!p) return;
@@ -712,6 +804,7 @@ export function drawControls(ctx, width, height, alpha = 1) {
   const lines = [
     'W A S D  /  ARROW KEYS     move',
     'SHIFT                      sprint',
+    'MOUSE                      aim the shot and the pass',
     'SPACE                      shoot (hold to power up)',
     'J                          pass',
     'K                          clear the ball',
