@@ -6,11 +6,24 @@ import { createInput, KEYMAP } from './input.js';
 import { createAudio } from './audio.js';
 import { commentate, scorerLines } from './commentary.js';
 import { createMatch, clubOf, EVENT, PHASE, stepMatch, switchControlled } from './match.js';
-import { drawGame, drawSidePanel, project, scaleFor } from './render.js';
+import { drawGame, drawSidePanel, layoutFor, project } from './render.js';
 import { SCREEN, drawFullTime, drawHalfTime, drawTitle } from './screens.js';
 import { dist } from './geometry.js';
 
 const FIXED_STEP = 1 / 120;
+
+/**
+ * How nervous the crowd is, from 0 to 1. The ball's distance to the nearer goal sets it: the
+ * closer the ball is to a goalmouth, the louder the murmur gets.
+ */
+function crowdNerve(state) {
+  const ball = state.ball;
+  const toLeft = Math.min(ball.x, PITCH.width - ball.x);
+  // Twenty-five metres out the crowd is quiet; inside the penalty area it is loud.
+  const range = 25;
+  if (toLeft >= range) return 0;
+  return Math.min(1, 1 - toLeft / range);
+}
 
 export function startGame(canvas, options = {}) {
   const ctx = canvas.getContext('2d');
@@ -66,9 +79,9 @@ export function startGame(canvas, options = {}) {
         result.action = 'shoot';
         p.charge = charge;
         result.aim = aimPoint();
-      } else if (input.down.has('KeyJ') || (input.down.has('KeyA') && move.x === 0 && move.y === 0)) {
+      } else if (input.down.has('KeyJ')) {
         result.action = 'pass';
-      } else if (input.down.has('KeyK') || (input.down.has('KeyS') && move.x === 0 && move.y === 0)) {
+      } else if (input.down.has('KeyK')) {
         result.action = 'clear';
       }
     }
@@ -86,12 +99,8 @@ export function startGame(canvas, options = {}) {
   /** Turn the mouse's position on the canvas into a point on the pitch. */
   function onPointerMove(event) {
     const rect = canvas.getBoundingClientRect();
-    const scale = scaleFor(size.width, size.height);
+    const { scale, originX, originY } = layoutFor(size.width, size.height);
     // The projection runs backwards: the canvas' x grows right and the pitch's x does too.
-    const worldW = PITCH.width + PITCH.margin * 2;
-    const originX = (size.width - worldW * scale) / 2;
-    const worldH = PITCH.height + PITCH.margin * 2;
-    const originY = 92 + (size.height - 92 - worldH * scale) / 2;
     const px = (event.clientX - rect.left - originX) / scale - PITCH.margin;
     const py = (event.clientY - rect.top - originY) / scale - PITCH.margin;
     input.state.aim = { x: px, y: py };
@@ -140,6 +149,11 @@ export function startGame(canvas, options = {}) {
       audio.kick(0.85);
     } else if (event === EVENT.PASS) {
       audio.kick(0.35);
+    } else if (event === EVENT.SAVE) {
+      audio.save();
+      audio.cheer(0.4);
+    } else if (event === EVENT.TACKLE) {
+      audio.kick(0.2);
     } else if (event === EVENT.WHISTLE) {
       audio.whistle();
     }
@@ -179,6 +193,9 @@ export function startGame(canvas, options = {}) {
         commentary = line;
         commentaryTimer = 3.4;
       }
+      // The crowd's murmur rises as the ball gets near a goal and settles again when it
+      // goes away: the ground gets nervous before a chance.
+      audio.setCrowd(crowdNerve(state));
       if (state.phase === PHASE.FULL_TIME && state.banner && state.banner.timer > 998) {
         screen = SCREEN.FULL;
         audio.whistle();
@@ -243,8 +260,7 @@ export function startGame(canvas, options = {}) {
   // The first frame.
   requestAnimationFrame(frame);
 
-  return {
-    /** Stop the game and let go of the listeners. */
+  return {    /** Stop the game and let go of the listeners. */
     destroy() {
       running = false;
       globalThis.removeEventListener('resize', onResize);

@@ -1,7 +1,7 @@
 // The pitch, the two clubs, and every number the game plays by, in one place.
 // Nothing here changes while a match runs: the feel of the game is set here and read from here.
 //
-// The pitch is measured in metres: 78 by 48, the size of a real five-a-side ground.
+// The pitch is measured in metres: 84 by 47, the size of a real five-a-side ground.
 
 export const PITCH = {
   width: 84,

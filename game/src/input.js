@@ -1,5 +1,7 @@
 // The keyboard and the mouse. The human plays with the arrow keys or WASD, sprints with Shift,
-// passes with A, shoots with Space, switches player with Tab and clears with S.
+// shoots with Space, passes with J, clears with K, switches player with Tab and restarts with R.
+// The action keys are kept clear of the movement keys: A moves left and S moves down, so neither
+// can also be the pass and the clear, or neither action would ever fire.
 
 export const KEYMAP = {
   up: ['ArrowUp', 'KeyW'],
@@ -8,8 +10,8 @@ export const KEYMAP = {
   right: ['ArrowRight', 'KeyD'],
   sprint: ['ShiftLeft', 'ShiftRight'],
   shoot: ['Space'],
-  pass: ['KeyA', 'KeyJ'],
-  clear: ['KeyS', 'KeyK'],
+  pass: ['KeyJ'],
+  clear: ['KeyK'],
   switch: ['Tab'],
   pause: ['KeyP', 'Escape'],
   restart: ['KeyR'],

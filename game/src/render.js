@@ -9,10 +9,17 @@ import { clubOf } from './match.js';
 // The world is drawn in metres; the canvas is scaled to fit it.
 export const VIEW = { padding: 10, hudHeight: 84, standDepth: 26 };
 
+// The advertising boards round the ground: a band of them above the pitch and a band below it.
+// The layout has to leave room for both, or the board below the pitch is cut off by the edge
+// of the window.
+const BOARD_HEIGHT = 11;
+const BOARD_GAP_TOP = 14;
+const BOARD_GAP_BOTTOM = 3;
+
 /** How many pixels a metre is, for a canvas of the given size. */
 export function scaleFor(width, height) {
   const availW = width - VIEW.padding * 2;
-  const availH = height - VIEW.padding * 2 - VIEW.hudHeight;
+  const availH = height - VIEW.padding * 2 - VIEW.hudHeight - BOARD_GAP_TOP - BOARD_HEIGHT - BOARD_GAP_BOTTOM - BOARD_HEIGHT;
   const worldW = PITCH.width + PITCH.margin * 2;
   const worldH = PITCH.height + PITCH.margin * 2;
   return Math.min(availW / worldW, availH / worldH);
@@ -26,7 +33,7 @@ export function layoutFor(width, height) {
   return {
     scale,
     originX: (width - worldW * scale) / 2,
-    originY: VIEW.hudHeight + (height - VIEW.hudHeight - worldH * scale) / 2,
+    originY: VIEW.hudHeight + BOARD_GAP_TOP + (height - VIEW.hudHeight - BOARD_GAP_TOP - BOARD_HEIGHT - worldH * scale - BOARD_GAP_BOTTOM - BOARD_HEIGHT) / 2,
   };
 }
 
@@ -157,8 +164,8 @@ function drawStands(ctx, state, width, height, time) {
 
   // The hoardings round the ground, in the two clubs' colours.
   const boards = [
-    { x: left, y: top - 14, w: worldW, h: 11, colour: MATCH.home.kit.trim, text: 'HARBOUR LIGHT · KESTREL FC · MARLIN FC' },
-    { x: left, y: bottom + 3, w: worldW, h: 11, colour: MATCH.away.kit.trim, text: 'HARBOUR LIGHT · THE FLOODLIT FIVE-A-SIDE' },
+    { x: left, y: top - BOARD_GAP_TOP, w: worldW, h: BOARD_HEIGHT, colour: MATCH.home.kit.trim, text: 'HARBOUR LIGHT · KESTREL FC · MARLIN FC' },
+    { x: left, y: bottom + BOARD_GAP_BOTTOM, w: worldW, h: BOARD_HEIGHT, colour: MATCH.away.kit.trim, text: 'HARBOUR LIGHT · THE FLOODLIT FIVE-A-SIDE' },
   ];
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -706,9 +713,10 @@ export function drawControls(ctx, width, height, alpha = 1) {
     'W A S D  /  ARROW KEYS     move',
     'SHIFT                      sprint',
     'SPACE                      shoot (hold to power up)',
-    'A or J                     pass',
-    'S or K                     clear the ball',
+    'J                          pass',
+    'K                          clear the ball',
     'TAB                        switch player',
+    'P                          pause',
   ];
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';

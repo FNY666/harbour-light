@@ -28,8 +28,8 @@ const LINES = {
     'The keeper stands tall.',
   ],
   tackle: [
-    'A firm challenge, and the ball breaks loose.',
-    'Won cleanly there.',
+    'A firm challenge from {name}, and the ball breaks loose.',
+    'Won cleanly there by {name}.',
     'The tackle is fair, and the ball is loose.',
   ],
   post: [
@@ -82,6 +82,16 @@ export function commentate(state, random, previousEvent) {
 
   if (last === EVENT.POST && previousEvent !== EVENT.POST) {
     return choose(random, LINES.post);
+  }
+
+  if (last === EVENT.SAVE && previousEvent !== EVENT.SAVE) {
+    const keeper = ball.lastTouch;
+    return choose(random, LINES.save).replace('{name}', keeper ? keeper.name : 'the keeper');
+  }
+
+  if (last === EVENT.TACKLE && previousEvent !== EVENT.TACKLE) {
+    const taker = ball.lastTouch;
+    return choose(random, LINES.tackle).replace('{name}', taker ? taker.name : 'the defender');
   }
 
   if (state.clock <= 15 && state.clock > 0 && previousEvent !== 'late') {

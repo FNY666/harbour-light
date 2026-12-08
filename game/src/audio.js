@@ -77,6 +77,16 @@ export function createAudio() {
       crowdGain.gain.linearRampToValueAtTime(0.09 + 0.26 * amount, now + 0.25);
       crowdGain.gain.setTargetAtTime(0.09, now + 0.6, 1.4);
     },
+    /**
+     * The murmur of a crowd that is getting nervous: the level the crowd holds between the
+     * bursts, raised as the ball comes near a goal and lowered again when it goes away.
+     */
+    setCrowd(level) {
+      const c = ensure();
+      if (!c || !crowdGain) return;
+      const target = 0.06 + 0.13 * Math.max(0, Math.min(1, level));
+      crowdGain.gain.setTargetAtTime(target, c.currentTime, 0.7);
+    },
     /** The referee's whistle: two warbling tones. */
     whistle() {
       const c = ensure();
