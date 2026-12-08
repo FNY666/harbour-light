@@ -26,8 +26,8 @@ Then open <http://localhost:8080>.
 | --- | --- |
 | Arrow keys / `W` `A` `S` `D` | Move the player you control |
 | Mouse | Aim — the shot and the pass go where you point |
-| `Space` | Shoot (hold it to power the shot up) |
-| `J` | Pass to a team-mate in that direction |
+| `Space` | Shoot (hold it to power the shot up, then let go) |
+| `J` | Pass — to where the mouse points, or to the team-mate ahead of you |
 | `K` | Clear the ball up the pitch |
 | `Shift` | Sprint (drains stamina) |
 | `Tab` | Switch to the teammate closest to the ball |

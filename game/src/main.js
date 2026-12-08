@@ -1,6 +1,6 @@
 // The main loop: the game reads the keyboard, steps the match and draws the world.
 
-import { KICK, MATCH, PITCH, PLAYER, targetGoalX } from './config.js';
+import { KICK, MATCH, PITCH, PLAYER, attacksRight, targetGoalX } from './config.js';
 import { createRandom } from './random.js';
 import { createInput, KEYMAP } from './input.js';
 import { createAudio } from './audio.js';
@@ -44,6 +44,9 @@ export function startGame(canvas, options = {}) {
   // How long the shoot key has been held, which is how hard the shot is.
   let shootHold = 0;
   let charge = 0;
+  // The decisions the human has made and that are still waiting to be played: each one
+  // fires once, when the player is near the ball.
+  const pending = [];
 
   /** Fit the canvas to the window and return the size we draw at. */
   function resize() {
@@ -62,37 +65,83 @@ export function startGame(canvas, options = {}) {
   };
   globalThis.addEventListener('resize', onResize);
 
-  /** The input for the human's player, read from the keyboard and the mouse. */
+  /**
+   * The input for the human's player, read from the keyboard and the mouse.
+   *
+   * A press is a decision, not a state: holding the shoot key does not shoot the ball
+   * again every tick of the loop, and the pass and the clear each fire once. A decision
+   * waits until the player is near enough to the ball for it to mean something, so a
+   * press that is a moment early is not lost.
+   */
   function humanInput() {
     const move = input.move();
     const p = state.controlled;
-    const action = p ? p.action : 'move';
     const result = {
       x: move.x,
       y: move.y,
       sprint: input.sprint(),
-      action: 'move',
+      // A player who is not doing anything else is carrying the ball: the rules put the
+      // ball at their feet only when they are carrying it, so a human who is simply
+      // running with the ball has to say so.
+      action: 'carry',
       aim: p ? p.aim : { x: 0, y: 0 },
     };
-    if (p) {
-      if (input.down.has('Space')) {
-        result.action = 'shoot';
-        p.charge = charge;
-        result.aim = aimPoint();
-      } else if (input.down.has('KeyJ')) {
-        result.action = 'pass';
-      } else if (input.down.has('KeyK')) {
-        result.action = 'clear';
+    if (!p) return result;
+
+    // The decisions that are waiting: the oldest one first.
+    if (pending.length > 0) {
+      const near = dist(p.x, p.y, state.ball.x, state.ball.y) < PLAYER.controlRadius + 2.4;
+      const next = pending[0];
+      next.wait -= FIXED_STEP;
+      if (near) {
+        pending.shift();
+        result.action = next.action;
+        if (next.action === 'shoot') {
+          p.charge = next.charge;
+          result.aim = aimPoint();
+        } else if (next.action === 'pass') {
+          result.aim = passPoint();
+        }
+        return result;
       }
+      if (next.wait <= 0) pending.shift();
     }
     return result;
   }
 
-  /** Where the human is aiming: the mouse on the pitch, or the goal the player faces. */
+  /**
+   * Where the human is aiming: the mouse on the pitch, or the goal the player faces.
+   */
   function aimPoint() {
     const p = state.controlled;
     if (!p) return { x: PITCH.width, y: PITCH.height / 2 };
     if (input.state.hasAim) return input.state.aim;
+    return { x: targetGoalX(state, p.team), y: PITCH.height / 2 };
+  }
+
+  /**
+   * Where a pass goes: where the mouse points, or the nearest team-mate in the direction
+   * the player is facing, so a pass with no mouse is still a pass to somebody.
+   */
+  function passPoint() {
+    const p = state.controlled;
+    if (!p) return { x: PITCH.width, y: PITCH.height / 2 };
+    if (input.state.hasAim) return input.state.aim;
+    const ball = state.ball;
+    const right = attacksRight(state, p.team);
+    let best = null;
+    let bestD = Infinity;
+    for (const mate of state.players) {
+      if (mate.team !== p.team || mate === p) continue;
+      const forward = right ? mate.x - p.x : p.x - mate.x;
+      if (forward <= 0.5) continue;
+      const d = dist(p.x, p.y, mate.x, mate.y);
+      if (d < bestD) {
+        bestD = d;
+        best = mate;
+      }
+    }
+    if (best) return { x: best.x, y: best.y };
     return { x: targetGoalX(state, p.team), y: PITCH.height / 2 };
   }
 
@@ -132,6 +181,20 @@ export function startGame(canvas, options = {}) {
       if (input.tapped(KEYMAP.switch)) {
         switchControlled(state);
       }
+      // The decisions the human makes. Each press queues one decision; the queue is
+      // emptied by the player when they are near enough to the ball.
+      if (input.tapped(KEYMAP.shoot)) {
+        pending.push({ action: 'shoot', charge: 0, wait: 1.5 });
+      }
+      if (input.tapped(KEYMAP.pass)) {
+        pending.push({ action: 'pass', charge: 0, wait: 1.5 });
+      }
+      if (input.tapped(KEYMAP.clear)) {
+        pending.push({ action: 'clear', charge: 0, wait: 1.5 });
+      }
+      // The queue never grows without bound: a decision that has waited too long is
+      // dropped, so a player who mashes the keys does not fire off a backlog.
+      while (pending.length > 3) pending.shift();
     }
   }
 
@@ -170,11 +233,20 @@ export function startGame(canvas, options = {}) {
 
     handleKeys();
 
-    // The shoot key's charge: hold it and the shot goes further.
-    if (input.down.has('Space')) {
+    // The shoot key's charge: hold it and the shot goes further. The charge is read when
+    // the key goes up, because that is how long it was held for.
+    if (input.state.down.has('Space')) {
       shootHold = Math.min(shootHold + dt, KICK.chargeTime);
       charge = shootHold / KICK.chargeTime;
     } else {
+      if (shootHold > 0) {
+        for (let i = pending.length - 1; i >= 0; i -= 1) {
+          if (pending[i].action === 'shoot') {
+            pending[i].charge = charge;
+            break;
+          }
+        }
+      }
       shootHold = 0;
       charge = 0;
     }
