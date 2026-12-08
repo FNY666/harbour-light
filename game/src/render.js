@@ -16,9 +16,18 @@ const BOARD_HEIGHT = 11;
 const BOARD_GAP_TOP = 14;
 const BOARD_GAP_BOTTOM = 3;
 
+// The panel on the right of the screen, with the player's stamina and the match's numbers.
+// The pitch is laid out to the left of it, so the panel never covers a goal.
+export const PANEL = { width: 168, margin: 12, gap: 10 };
+
+/** The width the pitch may not use: the panel and the gap between them. */
+export function panelSpace(width) {
+  return width >= 720 ? PANEL.width + PANEL.margin + PANEL.gap : 0;
+}
+
 /** How many pixels a metre is, for a canvas of the given size. */
 export function scaleFor(width, height) {
-  const availW = width - VIEW.padding * 2;
+  const availW = width - VIEW.padding * 2 - panelSpace(width);
   const availH = height - VIEW.padding * 2 - VIEW.hudHeight - BOARD_GAP_TOP - BOARD_HEIGHT - BOARD_GAP_BOTTOM - BOARD_HEIGHT;
   const worldW = PITCH.width + PITCH.margin * 2;
   const worldH = PITCH.height + PITCH.margin * 2;
@@ -30,9 +39,10 @@ export function layoutFor(width, height) {
   const scale = scaleFor(width, height);
   const worldW = PITCH.width + PITCH.margin * 2;
   const worldH = PITCH.height + PITCH.margin * 2;
+  const left = VIEW.padding;
   return {
     scale,
-    originX: (width - worldW * scale) / 2,
+    originX: left + (width - panelSpace(width) - VIEW.padding - worldW * scale) / 2,
     originY: VIEW.hudHeight + BOARD_GAP_TOP + (height - VIEW.hudHeight - BOARD_GAP_TOP - BOARD_HEIGHT - worldH * scale - BOARD_GAP_BOTTOM - BOARD_HEIGHT) / 2,
   };
 }
@@ -758,8 +768,8 @@ export function drawSidePanel(ctx, state, width, height, controlsVisible, charge
   const p = state.controlled;
   if (!p) return;
   const club = clubOf(state, p.team);
-  const w = 168;
-  const x = width - w - 12;
+  const w = PANEL.width;
+  const x = width - w - PANEL.margin;
   const y = VIEW.hudHeight + 12;
   const h = 100;
 

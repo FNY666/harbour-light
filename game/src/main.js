@@ -152,7 +152,11 @@ export function startGame(canvas, options = {}) {
     // The projection runs backwards: the canvas' x grows right and the pitch's x does too.
     const px = (event.clientX - rect.left - originX) / scale - PITCH.margin;
     const py = (event.clientY - rect.top - originY) / scale - PITCH.margin;
-    input.state.aim = { x: px, y: py };
+    // The aim stays on the pitch: a shot at the stands is not a shot.
+    input.state.aim = {
+      x: Math.max(0, Math.min(PITCH.width, px)),
+      y: Math.max(0, Math.min(PITCH.height, py)),
+    };
     input.state.hasAim = true;
   }
   canvas.addEventListener('pointermove', onPointerMove);
@@ -354,5 +358,7 @@ export function startGame(canvas, options = {}) {
     get charge() {
       return charge;
     },
+    /** Where the human is aiming, on the pitch. */
+    aimPoint,
   };
 }

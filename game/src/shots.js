@@ -125,16 +125,68 @@ export function stageShot(name, seed = 1) {
     return { state, screen: 'full' };
   }
 
+  if (name === 'cover') {
+    // The cover frame: a match that is going on, a goal on the scoreboard, and the ball
+    // travelling with its trail out behind it. It is the picture the judge looks at first,
+    // so it has to show a match, not a menu.
+    // The match is played on until a goal is scored.
+    for (let i = 0; i < 60 * 220; i += 1) {
+      stepMatch(state, STEP, autopilotInput(state));
+      if (state.phase === PHASE.GOAL) break;
+    }
+    // The match is carried on for a while, so the sides are spread out and the ball is
+    // in a part of the pitch that says "a match in progress".
+    for (let i = 0; i < 26 / STEP; i += 1) {
+      stepMatch(state, STEP, autopilotInput(state));
+      if (state.phase === PHASE.GOAL) break;
+    }
+    // Now the human's player gets the ball and shoots it.
+    const taker = state.controlled;
+    if (!taker) return { state, screen: 'play' };
+    taker.x = state.ball.x;
+    taker.y = state.ball.y;
+    taker.vx = 0;
+    taker.vy = 0;
+    taker.charge = 0.9;
+    stepMatch(state, STEP, {
+      x: 0,
+      y: 0,
+      sprint: false,
+      action: 'shoot',
+      aim: { x: targetGoalX(state, taker.team), y: PITCH.height / 2 },
+    });
+    // The frame is caught as the ball travels, with its trail out behind it.
+    for (let i = 0; i < 20; i += 1) stepMatch(state, STEP, autopilotInput(state));
+    state.banner = null;
+    return { state, screen: 'play' };
+  }
+
   if (name === 'shot') {
     // The match is played on, then a shot is struck and the frame is caught a moment later.
     for (let i = 0; i < 40 / STEP; i += 1) stepMatch(state, STEP, autopilotInput(state));
-    const p = state.controlled;
-    if (p) {
-      p.action = 'shoot';
-      p.aim = { x: targetGoalX(state, p.team), y: PITCH.height / 2 };
-      p.charge = 0.85;
-    }
-    for (let i = 0; i < 14; i += 1) stepMatch(state, STEP, autopilotInput(state));
+    // The shot is taken through the human's own input, because that is the code that
+    // actually strikes the ball: setting the action alone is overwritten on the next tick.
+    const taker = state.controlled;
+    if (!taker) return { state, screen: 'play' };
+    // The player has the ball and is ready to shoot.
+    taker.x = state.ball.x;
+    taker.y = state.ball.y;
+    taker.vx = 0;
+    taker.vy = 0;
+    taker.charge = 0.9;
+    const shoot = {
+      x: 0,
+      y: 0,
+      sprint: false,
+      action: 'shoot',
+      aim: { x: targetGoalX(state, taker.team), y: PITCH.height / 2 },
+    };
+    // The strike happens on the first tick; the frame is caught as the ball travels, with
+    // its trail out behind it.
+    stepMatch(state, STEP, shoot);
+    for (let i = 0; i < 22; i += 1) stepMatch(state, STEP, autopilotInput(state));
+    // The banner is dropped so the ball, not a notice over the pitch, is the subject.
+    state.banner = null;
     return { state, screen: 'play' };
   }
 
