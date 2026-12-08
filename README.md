@@ -38,6 +38,10 @@ Then open <http://localhost:8080>.
 
 - **A real match.** Two halves of three minutes on the clock, the sides change ends
   at half-time, the clock runs down, and the full-time card names the scorers.
+- **A penalty shootout.** A match that ends level goes to penalties: five kicks
+  each, then sudden death. The keeper dives, the tally of the kicks taken so far
+  is on the screen, and you take your own — aim with the mouse and strike with
+  `Space`.
 - **Two clubs with their own colours and names**, Kestrel FC and Marlin FC, five
   shirts a side with a keeper in each goal.
 - **Ball physics.** The ball is struck with pace and lift, it bounces, it rolls,
@@ -73,6 +77,7 @@ a map:
 | `game/src/boot.js` | The page's boot: the game, or a named still frame |
 | `game/src/main.js` | The loop: the fixed timestep, the input, the camera, the sounds |
 | `game/src/match.js` | The rules: the ball's contacts, goals, restarts, halves, the clock |
+| `game/src/shootout.js` | The penalty shootout: the run-up, the dive, the tally, sudden death |
 | `game/src/ball.js` | The ball: gravity, bounce, rolling friction, the trail |
 | `game/src/players.js` | One player: the body, the movement, the stamina, the shape |
 | `game/src/ai.js` | The computer's thinking: what to do with the ball, and when |

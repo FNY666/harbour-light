@@ -88,6 +88,18 @@ export function startGame(canvas, options = {}) {
     };
     if (!p) return result;
 
+    // A penalty: the human strikes it when they press the key, from wherever they aim.
+    if (state.phase === PHASE.SHOOTOUT) {
+      const next = pending[0];
+      if (next && next.action === 'shoot') {
+        pending.shift();
+        result.action = 'shoot';
+        result.aim = penaltyAim();
+        result.charge = next.charge;
+      }
+      return result;
+    }
+
     // The decisions that are waiting: the oldest one first.
     if (pending.length > 0) {
       const near = dist(p.x, p.y, state.ball.x, state.ball.y) < PLAYER.controlRadius + 2.4;
@@ -107,6 +119,22 @@ export function startGame(canvas, options = {}) {
       if (next.wait <= 0) pending.shift();
     }
     return result;
+  }
+
+  /**
+   * Where a penalty is aimed: the point on the goal line the mouse is over, kept inside
+   * the goal mouth so a penalty is never aimed at the stands.
+   */
+  function penaltyAim() {
+    const shootout = state.shootout;
+    const turn = shootout ? shootout.turn : state.humanTeam;
+    const goalX = targetGoalX(state, turn);
+    const half = PITCH.goalWidth / 2;
+    if (!input.state.hasAim) return { x: goalX, y: PITCH.height / 2 };
+    return {
+      x: goalX,
+      y: Math.max(PITCH.height / 2 - half, Math.min(PITCH.height / 2 + half, input.state.aim.y)),
+    };
   }
 
   /**
@@ -185,20 +213,28 @@ export function startGame(canvas, options = {}) {
       if (input.tapped(KEYMAP.switch)) {
         switchControlled(state);
       }
-      // The decisions the human makes. Each press queues one decision; the queue is
-      // emptied by the player when they are near enough to the ball.
-      if (input.tapped(KEYMAP.shoot)) {
-        pending.push({ action: 'shoot', charge: 0, wait: 1.5 });
+      // A penalty is struck the moment the key goes down, not when it comes up: the taker
+      // has already run up to the ball by then.
+      if (state.phase === PHASE.SHOOTOUT) {
+        if (input.tapped(KEYMAP.shoot)) {
+          pending.push({ action: 'shoot', charge: 0.7, wait: 0 });
+        }
+      } else {
+        // The decisions the human makes. Each press queues one decision; the queue is
+        // emptied by the player when they are near enough to the ball.
+        if (input.tapped(KEYMAP.shoot)) {
+          pending.push({ action: 'shoot', charge: 0, wait: 1.5 });
+        }
+        if (input.tapped(KEYMAP.pass)) {
+          pending.push({ action: 'pass', charge: 0, wait: 1.5 });
+        }
+        if (input.tapped(KEYMAP.clear)) {
+          pending.push({ action: 'clear', charge: 0, wait: 1.5 });
+        }
+        // The queue never grows without bound: a decision that has waited too long is
+        // dropped, so a player who mashes the keys does not fire off a backlog.
+        while (pending.length > 3) pending.shift();
       }
-      if (input.tapped(KEYMAP.pass)) {
-        pending.push({ action: 'pass', charge: 0, wait: 1.5 });
-      }
-      if (input.tapped(KEYMAP.clear)) {
-        pending.push({ action: 'clear', charge: 0, wait: 1.5 });
-      }
-      // The queue never grows without bound: a decision that has waited too long is
-      // dropped, so a player who mashes the keys does not fire off a backlog.
-      while (pending.length > 3) pending.shift();
     }
   }
 
@@ -296,7 +332,10 @@ export function startGame(canvas, options = {}) {
     if (screen === SCREEN.PLAY && state.controlled) {
       // The arrow follows the mouse when the mouse is on the pitch, and otherwise points
       // at the goal the player is attacking.
-      opts.aim = aimPoint();
+      const so = state.shootout;
+      // In a shootout the arrow comes from the taker and points at the goal they are
+      // taking the penalty at.
+      opts.aim = so && so.taker ? penaltyAim() : aimPoint();
       opts.charge = charge;
     }
     drawGame(ctx, state, size.width, size.height, time, opts);
@@ -360,5 +399,9 @@ export function startGame(canvas, options = {}) {
     },
     /** Where the human is aiming, on the pitch. */
     aimPoint,
+    /** The decisions the human has queued but not yet made, for the tests. */
+    get pending() {
+      return pending.slice();
+    },
   };
 }

@@ -7,6 +7,7 @@ import { ballSpeed, createBall, kickBall, resetBall, stepBall } from './ball.js'
 import { createRandom } from './random.js';
 import { createPlayer, nearestToBall, resetPlayers, stepPlayer } from './players.js';
 import { thinkTeam, wobble } from './ai.js';
+import { createShootout, stepShootout, SHOOT_PHASE } from './shootout.js';
 
 export const PHASE = {
   KICKOFF: 'kickoff',
@@ -14,6 +15,7 @@ export const PHASE = {
   PLAY: 'play',
   GOAL: 'goal',
   HALF_TIME: 'half-time',
+  SHOOTOUT: 'shootout',
   FULL_TIME: 'full-time',
 };
 
@@ -69,6 +71,8 @@ export function createMatch(seed = 1) {
     thought: { shot: 0, pass: 0, clear: 0, side: null },
     // How long before another challenge can be made.
     challengeTimer: 0,
+    // The shootout, when the match is drawn.
+    shootout: null,
   };
   state.controlled = state.players.find((p) => p.team === state.humanTeam && p.role !== 'keeper');
   setupKickoff(state, 'home');
@@ -172,6 +176,40 @@ export function stepMatch(state, dt, humanInput) {
         state.kickingTeam = 'away';
         state.banner = { text: 'SECOND HALF', sub: `${clubOf(state, 'away').name} get the second half under way`, timer: MATCH.kickoffDelay };
       }
+    }
+    return;
+  }
+
+  if (state.phase === PHASE.SHOOTOUT) {
+    // The shootout settles a drawn match. The human's kick comes from the same input as
+    // the rest of the game: the mouse aims, the shoot key strikes.
+    const shootout = state.shootout;
+    if (!shootout) {
+      state.phase = PHASE.FULL_TIME;
+      return;
+    }
+    const humanTurn = shootout.turn === state.humanTeam;
+    // The ball is still live during a penalty: it travels, it bounces, it can be saved.
+    stepBall(ball, dt);
+    // The banner says what the last kick was, and then it goes: the penalty is the thing
+    // on the screen, not a notice over it.
+    if (state.banner) {
+      state.banner.timer -= dt;
+      if (state.banner.timer <= 0) state.banner = null;
+    }
+    const over = stepShootout(state, shootout, dt, humanTurn ? humanInput : null);
+    if (over) {
+      state.phase = PHASE.FULL_TIME;
+      const home = clubOf(state, 'home');
+      const away = clubOf(state, 'away');
+      const winner = shootout.home > shootout.away ? 'home' : 'away';
+      const verdict = winner === 'home' ? `${home.name} win it` : `${away.name} win it`;
+      state.banner = {
+        text: 'FULL TIME',
+        sub: `${home.short} ${state.score.home} - ${state.score.away} ${away.short} — ${verdict} on penalties (${shootout.home} - ${shootout.away})`,
+        timer: 999,
+        big: true,
+      };
     }
     return;
   }
@@ -423,9 +461,8 @@ function resolveBallContacts(state, dt) {
   // front of them every step, so that it travels with them instead of running away. A
   // ball that has just been struck or passed is not carried, so it is left to travel.
   if (owner && owner.action === 'carry' && ballSpeed(ball) < 6) {
-    const speed = Math.max(owner.speed, 4);
-    const dx = owner.vx !== 0 || owner.vy !== 0 ? owner.vx : 0;
-    const dy = owner.vy !== 0 ? owner.vy : 0;
+    const dx = owner.vx;
+    const dy = owner.vy;
     const d = Math.hypot(dx, dy);
     if (d > 0.1) {
       const ux = dx / d;
@@ -433,8 +470,8 @@ function resolveBallContacts(state, dt) {
       const ahead = PLAYER.radius + BALL.radius * 0.55;
       ball.x = owner.x + ux * ahead;
       ball.y = owner.y + uy * ahead;
-      ball.vx = ux * speed;
-      ball.vy = uy * speed;
+      ball.vx = ux * owner.speed;
+      ball.vy = uy * owner.speed;
     }
   }
 
@@ -608,20 +645,20 @@ function handleTouch(state, p) {
   }
 
   // Otherwise the player takes the ball along with them: it sits at their feet. The ball
-  // is placed just in front of the player and given their own pace, so that it stays at
-  // their feet instead of running away from them.
-  const speed = Math.max(p.speed, 4);
-  const dx = p.vx !== 0 || p.vy !== 0 ? p.vx : (attackingRight ? 1 : -1);
-  const dy = p.vy !== 0 ? p.vy : 0;
-  const d = Math.hypot(dx, dy) || 1;
-  const ux = dx / d;
-  const uy = dy / d;
+  // is placed just in front of the player, in the way they are running. A player who is
+  // standing still keeps the ball where it is: a ball that rolled away from a player who
+  // had not moved would be a ball nobody asked for.
+  const dx = p.vx;
+  const dy = p.vy;
+  const d = Math.hypot(dx, dy);
+  const ux = d > 0.1 ? dx / d : 0;
+  const uy = d > 0.1 ? dy / d : 0;
   // The ball is at the player's feet, a little ahead of them in the way they are running.
   const ahead = PLAYER.radius + BALL.radius * 0.55;
   ball.x = p.x + ux * ahead;
   ball.y = p.y + uy * ahead;
-  ball.vx = ux * speed;
-  ball.vy = uy * speed;
+  ball.vx = p.vx;
+  ball.vy = p.vy;
   ball.vz = 0;
   ball.z = 0.02;
   ball.lastTouch = p;
@@ -728,15 +765,26 @@ function outOfPlay(state, goalX, kind) {
 
 /** The match is over. */
 export function endMatch(state) {
-  state.phase = PHASE.FULL_TIME;
   state.clock = 0;
   const home = clubOf(state, 'home');
   const away = clubOf(state, 'away');
+  if (state.score.home === state.score.away) {
+    // A drawn match is settled by a penalty shootout.
+    state.phase = PHASE.SHOOTOUT;
+    state.shootout = createShootout(state);
+    state.banner = {
+      text: 'PENALTIES',
+      sub: `Level at ${state.score.home} - ${state.score.away}. ${home.name} shoot first.`,
+      timer: 2.6,
+      big: true,
+    };
+    state.lastEvent = EVENT.WHISTLE;
+    return;
+  }
+  state.phase = PHASE.FULL_TIME;
   const verdict = state.score.home > state.score.away
     ? `${home.name} win it`
-    : state.score.home < state.score.away
-      ? `${away.name} win it`
-      : 'The match is drawn';
+    : `${away.name} win it`;
   state.banner = {
     text: 'FULL TIME',
     sub: `${home.short} ${state.score.home} - ${state.score.away} ${away.short} — ${verdict}`,

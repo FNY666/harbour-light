@@ -1,7 +1,7 @@
 // The drawing. Everything the judge sees is made here: the floodlit pitch, the two goals, the
 // ten players in their kits, the ball and the scoreboard over the top.
 
-import { GROUND, MATCH, PITCH, PLAYER } from './config.js';
+import { GROUND, MATCH, PITCH, PLAYER, SHOOTOUT } from './config.js';
 import { clamp } from './geometry.js';
 import { ballSpeed } from './ball.js';
 import { clubOf } from './match.js';
@@ -66,6 +66,7 @@ export function drawGame(ctx, state, width, height, time, opts = {}) {
   drawStands(ctx, state, width, height, time);
   drawPitch(ctx, width, height, time);
   drawGoals(ctx, width, height);
+  if (state.phase === 'shootout') drawShootout(ctx, state, width, height);
   drawBallShadow(ctx, state.ball, width, height);
   drawPlayers(ctx, state, width, height, time);
   drawAim(ctx, state, width, height, opts.aim);
@@ -296,6 +297,83 @@ function drawPitch(ctx, width, height, time) {
 }
 
 /**
+ * The penalty shootout: the arc of players from the spot, the tally of the kicks taken,
+ * and the banner that says what the last kick was.
+ */
+function drawShootout(ctx, state, width, height) {
+  const shootout = state.shootout;
+  if (!shootout) return;
+  const { scale } = layoutFor(width, height);
+
+  // The tally: a row of little marks, one for each kick, for each side.
+  const rows = [
+    { team: 'home', kicks: shootout.kicks.home },
+    { team: 'away', kicks: shootout.kicks.away },
+  ];
+  const panelW = 190;
+  const panelX = width - panelW - PANEL.margin;
+  const panelY = VIEW.hudHeight + 128;
+  ctx.save();
+  ctx.fillStyle = 'rgba(6,14,24,0.82)';
+  ctx.fillRect(panelX, panelY, panelW, 76);
+  ctx.strokeStyle = 'rgba(120,180,220,0.30)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(panelX, panelY, panelW, 76);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = '700 13px "Arial Narrow", Arial, sans-serif';
+  ctx.fillStyle = '#eaf2fb';
+  ctx.fillText('PENALTIES', panelX + 12, panelY + 15);
+  ctx.textAlign = 'right';
+  ctx.font = '800 18px "Arial Narrow", Arial, sans-serif';
+  ctx.fillStyle = '#ffe15a';
+  ctx.fillText(`${shootout.home} - ${shootout.away}`, panelX + panelW - 12, panelY + 15);
+
+  // The kicks each side has taken: a green mark for a goal, a red one for a miss.
+  for (const row of rows) {
+    const club = MATCH[row.team];
+    const y = panelY + 38 + (row.team === 'home' ? 0 : 20);
+    ctx.textAlign = 'left';
+    ctx.font = '600 12px "Arial Narrow", Arial, sans-serif';
+    ctx.fillStyle = '#8fa6bd';
+    ctx.fillText(club.short, panelX + 12, y);
+    for (let i = 0; i < SHOOTOUT.kicks; i += 1) {
+      const x = panelX + 44 + i * 16;
+      const result = row.kicks[i];
+      ctx.beginPath();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      if (result === 'goal') {
+        ctx.fillStyle = '#4bd07f';
+        ctx.fill();
+      } else if (result === 'miss') {
+        ctx.fillStyle = '#e04b4b';
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+
+  // The aim: where the penalty is going, shown on the goal line.
+  if (shootout.phase !== 'done') {
+    const goalX = shootout.turn === state.humanTeam
+      ? (state.half === 2 ? 0 : PITCH.width)
+      : (state.half === 2 ? PITCH.width : 0);
+    const spot = project(shootout.aim.x, shootout.aim.y, scale, width, height);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,225,90,0.75)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(spot.x, spot.y, Math.max(5, 0.55 * scale), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/**
  * The two goals: a frame, a net and the shadow they cast on the grass.
  *
  * The goal is drawn as a box standing on the goal line, so it reads as a goal and not as a
@@ -410,7 +488,8 @@ const BALL_SHADOW_R = 0.72;
  * the mouse is over, so the shot can be shaped before it is taken.
  */
 function drawAim(ctx, state, width, height, aim) {
-  const p = state.controlled;
+  // During a shootout the arrow comes from the taker, who is the player the game is about.
+  const p = state.shootout && state.shootout.taker ? state.shootout.taker : state.controlled;
   if (!p || !aim) return;
   const { scale } = layoutFor(width, height);
   const from = project(p.x, p.y, scale, width, height);
@@ -672,13 +751,16 @@ function drawHud(ctx, state, width, height, time) {
   ctx.font = '700 42px "Arial Narrow", Arial, sans-serif';
   ctx.fillText(`${state.score.home}  -  ${state.score.away}`, cx, 44);
 
-  // The clock under the score.
+  // The clock under the score. A penalty shootout is not on the clock: it says so.
   const minutes = Math.floor(state.clock / 60);
   const seconds = Math.floor(state.clock % 60);
   const clockText = `${minutes}:${String(seconds).padStart(2, '0')}`;
   ctx.fillStyle = state.clock <= 30 ? '#ff8a8a' : '#8fd4ff';
   ctx.font = '600 17px "Arial Narrow", Arial, sans-serif';
-  ctx.fillText(`${clockText}  ${state.half === 1 ? '1ST HALF' : '2ND HALF'}`, cx, 68);
+  const halfText = state.phase === 'shootout'
+    ? 'PENALTIES'
+    : state.half === 1 ? '1ST HALF' : '2ND HALF';
+  ctx.fillText(state.phase === 'shootout' ? halfText : `${clockText}  ${halfText}`, cx, 68);
 
   // The two clubs, either side.
   drawClubPlate(ctx, home, 20, 18, home.kit.shirt, home.kit.trim, state.humanTeam === 'home', 'left');
@@ -765,7 +847,9 @@ function drawBanner(ctx, state, width, height, time) {
 /** The panel on the right of the screen: the player's stamina and the statistics. */
 export function drawSidePanel(ctx, state, width, height, controlsVisible, charge = 0) {
   if (!controlsVisible) return;
-  const p = state.controlled;
+  // During a shootout the panel follows the taker: the player taking the penalty is the
+  // player the game is about.
+  const p = state.shootout && state.shootout.taker ? state.shootout.taker : state.controlled;
   if (!p) return;
   const club = clubOf(state, p.team);
   const w = PANEL.width;

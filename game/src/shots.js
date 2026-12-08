@@ -91,6 +91,24 @@ function findMate(state, p) {
 }
 
 /**
+ * The pilot for a penalty: it aims at a corner of the goal and shoots.
+ */
+export function penaltyInput(state) {
+  const so = state.shootout;
+  if (!so) return { x: 0, y: 0, sprint: false };
+  const goalX = targetGoalX(state, so.turn);
+  const side = (so.kicks.home.length + so.kicks.away.length) % 2 === 0 ? -1 : 1;
+  return {
+    x: 0,
+    y: 0,
+    sprint: false,
+    action: 'shoot',
+    charge: 0.8,
+    aim: { x: goalX, y: PITCH.height / 2 + side * 2.1 },
+  };
+}
+
+/**
  * Set up the named scene and return the screen that is drawn over it.
  * `name` is one of start, play, goal, shot or end.
  */
@@ -186,6 +204,32 @@ export function stageShot(name, seed = 1) {
     stepMatch(state, STEP, shoot);
     for (let i = 0; i < 22; i += 1) stepMatch(state, STEP, autopilotInput(state));
     // The banner is dropped so the ball, not a notice over the pitch, is the subject.
+    state.banner = null;
+    return { state, screen: 'play' };
+  }
+
+  if (name === 'penalty') {
+    // The frame is caught in a penalty shootout: the sides are level, the taker is on the
+    // spot, and the tally of the kicks taken so far is on the screen.
+    // The match is played until it is level, which is what sends it to penalties.
+    for (let i = 0; i < 60 * 400; i += 1) {
+      stepMatch(state, STEP, autopilotInput(state));
+      if (state.phase === PHASE.SHOOTOUT) break;
+      if (state.phase === PHASE.FULL_TIME) break;
+    }
+    if (state.phase !== PHASE.SHOOTOUT) return { state, screen: 'play' };
+    // A few kicks are taken, so the tally on the screen has something in it. The scene
+    // stops on the human's turn, with the taker on the spot and the keeper on the line:
+    // that is the moment a penalty is decided, so it is the moment worth showing.
+    for (let i = 0; i < 60 * 90; i += 1) {
+      const so = state.shootout;
+      if (!so) break;
+      // The tally has something in it, and it is the human's turn to take the next one.
+      const enough = so.kicks.home.length >= 2 && so.kicks.away.length >= 1;
+      if (enough && so.turn === state.humanTeam && so.phase === 'ready') break;
+      stepMatch(state, STEP, penaltyInput(state));
+    }
+    // The banner is dropped: the taker and the tally are the subject, not a notice.
     state.banner = null;
     return { state, screen: 'play' };
   }

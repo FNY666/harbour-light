@@ -71,6 +71,30 @@ export const KICK = {
   clearSpeed: 23,
 };
 
+// The penalty shootout: the tie-break when the match ends level. The taker stands eleven
+// metres out, the keeper on the line, and the crowd counts each kick.
+export const SHOOTOUT = {
+  // How far from the goal the taker stands.
+  spot: 11,
+  // How far the taker may aim: the width of the goal and a little beyond each post.
+  aimWidth: 7.32,
+  // How long the taker has to strike the ball.
+  takeTime: 6,
+  // How long the computer waits before it takes its kick: the run-up, and no more.
+  computerTake: 1.6,
+  // How long the kicker and the keeper have to run at the ball.
+  runTime: 1.6,
+  // How long the ball has to reach the goal line before it is a miss.
+  reachTime: 2.6,
+  // How far the keeper's hands reach, and how high they can get.
+  reach: 2.1,
+  reachHigh: 2.2,
+  // How long the crowd has to celebrate a goal before the next kick.
+  celebration: 2.2,
+  // The chances each side is given.
+  kicks: 5,
+};
+
 export const MATCH = {
   // Three minutes on the clock: long enough for a match, short enough to replay.
   durationSec: 180,

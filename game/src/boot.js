@@ -41,8 +41,17 @@ function drawScene(name, seed) {
   // controlled player and the power of the shot being struck.
   const opts = { aim: null, charge: 0 };
   if (screen === 'play' && state.controlled) {
-    opts.aim = { x: targetGoalX(state, state.controlled.team), y: PITCH.height / 2 };
-    const p = state.controlled;
+    // The aim arrow follows the mouse when the mouse is on the pitch, and otherwise points
+    // at the goal the player is attacking.
+    const so = state.shootout;
+    if (so && so.taker) {
+      // In a shootout the arrow comes from the taker and points at the goal they are
+      // taking the penalty at.
+      opts.aim = { x: targetGoalX(state, so.turn), y: PITCH.height / 2 + (so.aim.y - PITCH.height / 2) };
+    } else {
+      opts.aim = { x: targetGoalX(state, state.controlled.team), y: PITCH.height / 2 };
+    }
+    const p = so && so.taker ? so.taker : state.controlled;
     opts.charge = p.action === 'shoot' ? (p.charge ?? 0) : 0;
   }
   drawGame(ctx, state, w, h, 12.5, opts);
