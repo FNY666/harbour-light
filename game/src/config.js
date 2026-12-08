@@ -4,20 +4,20 @@
 // The pitch is measured in metres: 78 by 48, the size of a real five-a-side ground.
 
 export const PITCH = {
-  width: 78,
-  height: 48,
+  width: 84,
+  height: 47,
   // The strip of ground beyond the touchlines the players may run on.
   margin: 4,
   // The goal: a mouth on the goal line, a net box behind it, and a bar across the top.
   goalWidth: 6.4,
   goalDepth: 5.4,
-  goalHeight: 4.6,
+  goalHeight: 5.2,
   penaltyWidth: 30,
   penaltyDepth: 11.5,
   sixWidth: 13,
   sixDepth: 4.4,
   penaltySpot: 8,
-  centreRadius: 7,
+  centreRadius: 7.2,
   cornerRadius: 1,
   lineWidth: 0.28,
 };
@@ -50,6 +50,8 @@ export const PLAYER = {
   keeperReach: 2.2,
   tackleRadius: 2.2,
   tackleCooldown: 0.75,
+  // How long before anybody may make another challenge.
+  challengeCooldown: 1.1,
   tackleWindow: 0.34,
   // A player may not touch the ball again the instant after letting it go.
   touchCooldown: 0.16,
@@ -79,6 +81,8 @@ export const MATCH = {
     id: 'home',
     name: 'Kestrel FC',
     short: 'KST',
+    // The home side attacks towards the right-hand goal in the first half, and towards the
+    // left-hand goal in the second: the sides change ends at half-time.
     attackRight: true,
     kit: { shirt: '#f4f6fa', trim: '#d12b3c', shorts: '#d12b3c', socks: '#d12b3c', number: '#20242e' },
     keeperKit: { shirt: '#25a06b', trim: '#0d5a3a', shorts: '#0d5a3a', socks: '#0d5a3a', number: '#f4f6fa' },
@@ -92,6 +96,26 @@ export const MATCH = {
     keeperKit: { shirt: '#e8a92b', trim: '#6d4c07', shorts: '#6d4c07', socks: '#6d4c07', number: '#241a02' },
   },
 };
+
+/**
+ * Which way a side is attacking: right or left. The home side attacks to the right in the
+ * first half; at half-time the sides change ends, so it attacks to the left in the second.
+ * Every part of the game asks this question, so they all get the same answer.
+ */
+export function attacksRight(state, team) {
+  const base = team === 'home' ? MATCH.home.attackRight : MATCH.away.attackRight;
+  return state.half === 2 ? !base : base;
+}
+
+/** The x of the goal a side is attacking. */
+export function targetGoalX(state, team) {
+  return attacksRight(state, team) ? PITCH.width : 0;
+}
+
+/** The side that is attacking the goal standing at `goalX`. */
+export function teamAttackingGoal(state, goalX) {
+  return targetGoalX(state, 'home') === goalX ? 'home' : 'away';
+}
 
 // The squads: a keeper, two defenders, a midfielder and a striker, five a side.
 export const SQUAD = {
@@ -114,18 +138,18 @@ export const SQUAD = {
 // Where each player stands when the ball is in the middle: the shape of a five-a-side side.
 export const FORMATION = {
   home: [
-    { x: 4.5, y: 24, role: 'keeper' },
-    { x: 22, y: 9, role: 'defender' },
-    { x: 24, y: 39, role: 'defender' },
-    { x: 35, y: 24, role: 'midfield' },
-    { x: 46, y: 24, role: 'forward' },
+    { x: 4.5, y: 23.5, role: 'keeper' },
+    { x: 24, y: 9, role: 'defender' },
+    { x: 26, y: 38, role: 'defender' },
+    { x: 38, y: 23.5, role: 'midfield' },
+    { x: 50, y: 23.5, role: 'forward' },
   ],
   away: [
-    { x: 73.5, y: 24, role: 'keeper' },
-    { x: 56, y: 9, role: 'defender' },
-    { x: 54, y: 39, role: 'defender' },
-    { x: 43, y: 24, role: 'midfield' },
-    { x: 32, y: 24, role: 'forward' },
+    { x: 79.5, y: 23.5, role: 'keeper' },
+    { x: 60, y: 9, role: 'defender' },
+    { x: 58, y: 38, role: 'defender' },
+    { x: 46, y: 23.5, role: 'midfield' },
+    { x: 34, y: 23.5, role: 'forward' },
   ],
 };
 

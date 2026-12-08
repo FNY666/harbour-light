@@ -1,7 +1,7 @@
 // The players: ten of them, five a side. Each has a role, a place on the pitch, legs that
 // tire and a way of deciding what to do next.
 
-import { PLAYER, PITCH } from './config.js';
+import { PLAYER, PITCH, attacksRight } from './config.js';
 import { clamp, dist } from './geometry.js';
 
 export function createPlayer(team, index, spec, role) {
@@ -17,7 +17,8 @@ export function createPlayer(team, index, spec, role) {
     y: role.y,
     vx: 0,
     vy: 0,
-    // Which way the player is facing, in degrees, 0 pointing up the screen.
+    // Which way the player is facing, in degrees, 0 pointing up the screen. The home side
+    // faces right at the start, and the away side faces left.
     facing: team === 'home' ? 90 : -90,
     // How fast the player is running right now, and how hard they are trying.
     speed: 0,
@@ -26,12 +27,19 @@ export function createPlayer(team, index, spec, role) {
     // The cooldown on a tackle and on touching the ball again.
     tackleTimer: 0,
     touchTimer: 0,
+    // How long before this player takes another shot.
+    shotCooldown: 0,
     // The player's own aim, set by the controller or by the AI.
     aim: { x: 0, y: 0 },
     // The chosen action for this tick: 'move', 'pass', 'shoot', 'clear' or 'hold'.
     action: 'hold',
-    // How long the player has been doing what they are doing, so the AI can commit.
+    // How long the player has been doing what they are doing, so the AI can commit. The
+    // three decisions are counted apart, so that thinking about a shot does not stop the
+    // player thinking about a pass.
     intent: 0,
+    shotIntent: 0,
+    passIntent: 0,
+    clearIntent: 0,
     // The last thing the commentator said about this player.
     note: '',
     // A short burst of speed the player gives when the ball is theirs.
@@ -52,8 +60,12 @@ export function resetPlayers(players) {
     p.stamina = PLAYER.staminaMax;
     p.tackleTimer = 0;
     p.touchTimer = 0;
+    p.shotCooldown = 0;
     p.action = 'hold';
     p.intent = 0;
+    p.shotIntent = 0;
+    p.passIntent = 0;
+    p.clearIntent = 0;
     p.burst = 0;
   }
 }
@@ -65,6 +77,7 @@ export function resetPlayers(players) {
 export function stepPlayer(p, dt, input) {
   p.tackleTimer = Math.max(0, p.tackleTimer - dt);
   p.touchTimer = Math.max(0, p.touchTimer - dt);
+  p.shotCooldown = Math.max(0, p.shotCooldown - dt);
   p.burst = Math.max(0, p.burst - dt);
 
   const wants = input ? input.x !== 0 || input.y !== 0 : false;
@@ -123,21 +136,25 @@ export function turnToward(from, to, maxTurn) {
  * Where a player should be when their team is not in possession: a spot on the pitch that
  * shifts with the ball, so the shape of the side moves with the game.
  */
-export function shapeSpot(p, ball) {
-  const attackingRight = p.team === 'home';
-  // How far up the pitch the team pushes: a bit further when the ball is in the other half.
-  const push = attackingRight
-    ? (ball.x - PITCH.width / 2) * 0.26
-    : (PITCH.width / 2 - ball.x) * 0.26;
+export function shapeSpot(p, ball, state) {
+  const right = state ? attacksRight(state, p.team) : p.team === 'home';
+  // Which way up the pitch this side is going. The push is always towards the goal the
+  // side is attacking, and the side that goes further up the pitch when the ball is in
+  // the attacking half.
+  const dir = right ? 1 : -1;
+  const ahead = dir * (ball.x - PITCH.width / 2);
+  const push = clamp(ahead * 0.26, -12, 14);
 
-  const shift = clamp(push, -12, 14);
+  const shift = dir * push;
   let x = p.homeX + shift;
   let y = p.homeY;
 
   if (p.role === 'keeper') {
-    // The keeper follows the ball across their goal, on a line just in front of it.
-    const goalX = attackingRight ? 2.6 : PITCH.width - 2.6;
-    x = goalX + (attackingRight ? 0.6 : -0.6);
+    // The keeper stands in front of the goal they are defending, which is the goal at the
+    // end of the pitch their side is *not* attacking, and follows the ball across it.
+    const ownGoalX = right ? 0 : PITCH.width;
+    const inward = right ? 1 : -1;
+    x = ownGoalX + inward * 2.6;
     y = clamp(PITCH.height / 2 + (ball.y - PITCH.height / 2) * 0.55, 6, PITCH.height - 6);
     return { x, y };
   }

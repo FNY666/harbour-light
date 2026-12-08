@@ -1,9 +1,9 @@
 // The match: the state of the game, and the rules that move it on. A match is a clock that
 // runs down, a score, and the ball being played between ten players until somebody scores.
 
-import { BALL, FORMATION, KICK, MATCH, PITCH, PLAYER, SQUAD } from './config.js';
+import { BALL, FORMATION, KICK, MATCH, PITCH, PLAYER, SQUAD, attacksRight, targetGoalX, teamAttackingGoal } from './config.js';
 import { clamp, dist, pointSegment } from './geometry.js';
-import { createBall, kickBall, resetBall, stepBall } from './ball.js';
+import { ballSpeed, createBall, kickBall, resetBall, stepBall } from './ball.js';
 import { createRandom } from './random.js';
 import { createPlayer, nearestToBall, resetPlayers, stepPlayer } from './players.js';
 import { thinkTeam, wobble } from './ai.js';
@@ -64,6 +64,11 @@ export function createMatch(seed = 1) {
     // The seed the match was started with, and the random source it draws from.
     seed,
     random: createRandom(seed * 7919 + 13),
+    // What the side with the ball is thinking about. The thought belongs to the ball
+    // rather than to a player, so that it is not lost when the ball changes hands.
+    thought: { shot: 0, pass: 0, clear: 0, side: null },
+    // How long before another challenge can be made.
+    challengeTimer: 0,
   };
   state.controlled = state.players.find((p) => p.team === state.humanTeam && p.role !== 'keeper');
   setupKickoff(state, 'home');
@@ -81,17 +86,50 @@ export function setupKickoff(state, kickingTeam) {
   state.kickingTeam = kickingTeam;
   // The kicking side stands over the ball; the other side gives it room.
   resetPlayers(state.players);
+  // The side that is attacking to the right kicks off from the left of the centre spot,
+  // because they are playing towards their own half.
+  const kickingRight = attacksRight(state, kickingTeam);
+  const kickerX = PITCH.width / 2 - (kickingRight ? 1.4 : -1.4);
+  const mateX = PITCH.width / 2 - (kickingRight ? 4.5 : -4.5);
+  const otherX = PITCH.width / 2 + (kickingRight ? 4.5 : -4.5);
   for (const p of state.players) {
     if (p.team === kickingTeam && p.role === 'forward') {
-      p.x = PITCH.width / 2 - 1.4;
+      p.x = kickerX;
+      p.y = PITCH.height / 2;
+    } else if (p.role === 'keeper') {
+      // The keeper stays on their own goal line, in the middle of it.
+      p.x = p.homeX;
       p.y = PITCH.height / 2;
     } else if (p.team === kickingTeam) {
-      p.x = PITCH.width / 2 - 4.5;
-      p.y = p.role === 'keeper' ? p.homeX : PITCH.height / 2 + (p.homeY - PITCH.height / 2) * 0.9;
+      p.x = mateX;
+      p.y = PITCH.height / 2 + (p.homeY - PITCH.height / 2) * 0.9;
     } else {
-      p.x = PITCH.width / 2 + 4.5;
-      p.y = p.role === 'keeper' ? p.homeX : PITCH.height / 2 + (p.homeY - PITCH.height / 2) * 0.9;
+      p.x = otherX;
+      p.y = PITCH.height / 2 + (p.homeY - PITCH.height / 2) * 0.9;
     }
+  }
+}
+
+/**
+ * The sides change ends at half-time. Every player's place on the pitch is mirrored about
+ * the centre of the ground, and their formation spot is updated to match, so the shape of
+ * the side is the one they started with, only on the other side of the pitch.
+ */
+function changeEnds(state) {
+  for (const p of state.players) {
+    p.homeX = PITCH.width - p.homeX;
+    p.homeY = PITCH.height - p.homeY;
+    p.x = PITCH.width - p.x;
+    p.y = PITCH.height - p.y;
+    p.vx = -p.vx;
+    p.vy = -p.vy;
+    p.facing = p.team === 'home' ? -90 : 90;
+    // The second half is played on fresh legs.
+    p.stamina = PLAYER.staminaMax;
+    p.tackleTimer = 0;
+    p.touchTimer = 0;
+    p.action = 'hold';
+    p.intent = 0;
   }
 }
 
@@ -127,10 +165,10 @@ export function stepMatch(state, dt, humanInput) {
     if (state.phase === PHASE.HALF_TIME) {
       state.phaseTimer -= dt;
       if (state.phaseTimer <= 0) {
+        changeEnds(state);
         state.half = 2;
         state.phase = PHASE.KICKOFF;
         state.phaseTimer = MATCH.kickoffDelay;
-        state.banner = { text: 'SECOND HALF', sub: 'The sides change ends', timer: MATCH.kickoffDelay };
         state.kickingTeam = 'away';
         state.banner = { text: 'SECOND HALF', sub: `${clubOf(state, 'away').name} get the second half under way`, timer: MATCH.kickoffDelay };
       }
@@ -139,6 +177,7 @@ export function stepMatch(state, dt, humanInput) {
   }
 
   state.phaseTimer -= dt;
+  state.challengeTimer = Math.max(0, state.challengeTimer - dt);
   if (state.banner) {
     state.banner.timer -= dt;
     if (state.banner.timer <= 0) state.banner = null;
@@ -150,7 +189,7 @@ export function stepMatch(state, dt, humanInput) {
       // The kicking side taps the ball.
       const kicker = state.players.find((p) => p.team === state.kickingTeam && p.role === 'forward');
       if (kicker) {
-        const dir = state.kickingTeam === 'home' ? 1 : -1;
+        const dir = attacksRight(state, state.kickingTeam) ? 1 : -1;
         kickBall(ball, dir, 0, KICK.passSpeedMin + 2, 0, kicker);
       }
       state.banner = null;
@@ -211,6 +250,8 @@ function stepPlayersOnly(state, dt, humanInput) {
 
   for (const p of state.players) {
     let input;
+    // The human plays the player nearest the ball, so the human's own decision and the
+    // computer's decision for that player are both honoured: the human's wins.
     if (p === state.controlled && humanInput) {
       input = humanInput;
       p.action = humanInput.action ?? 'move';
@@ -219,6 +260,8 @@ function stepPlayersOnly(state, dt, humanInput) {
       input = p.team === 'home' ? aiInputs.get(p) : aiAway.get(p);
       if (!input) input = { x: 0, y: 0, sprint: false };
       if (input.action) p.action = input.action;
+      // The computer's own aim: where it wants to pass it, or where it wants to shoot it.
+      if (input.aim) p.aim = input.aim;
     }
     stepPlayer(p, dt, input);
   }
@@ -254,16 +297,19 @@ function resolveBallBounds(state, dt) {
     ball.vy = -Math.abs(ball.vy) * BALL.restitution;
   }
 
-  // The goal lines: a goal, a post, or the ball out of play.
+  // The goal lines: a goal, a post, or the ball out of play. The loop walks the two goal
+  // lines by their x; the side that scores in a goal is the side that is attacking it, which
+  // swaps at half-time when the sides change ends.
   const halfMouth = PITCH.goalWidth / 2;
   const inMouth = Math.abs(ball.y - h / 2) < halfMouth - r * 0.4;
   const lowEnough = ball.z < PITCH.goalHeight - r;
 
-  for (const side of ['home', 'away']) {
-    const goalX = side === 'home' ? 0 : w;
-    const dir = side === 'home' ? 1 : -1;
-    const crossed = side === 'home' ? ball.x - r < goalX : ball.x + r > goalX;
+  for (const goalX of [0, w]) {
+    const dir = goalX === 0 ? 1 : -1;
+    const crossed = goalX === 0 ? ball.x - r < goalX : ball.x + r > goalX;
     if (!crossed) continue;
+    // The side that attacks this goal line is the one that scores in it.
+    const scoringTeam = teamAttackingGoal(state, goalX);
 
     if (inMouth && lowEnough) {
       // The ball is in the goal: it settles in the net.
@@ -273,7 +319,7 @@ function resolveBallBounds(state, dt) {
       ball.vy *= 0.35;
       ball.vz = 0;
       ball.z = 0;
-      scoreGoal(state, side);
+      scoreGoal(state, scoringTeam);
       return;
     }
 
@@ -300,33 +346,199 @@ function resolveBallBounds(state, dt) {
     ball.x = goalX + dir * r;
     ball.vx = 0;
     ball.vy *= 0.4;
-    outOfPlay(state, side, 'goal-line');
+    outOfPlay(state, goalX, 'goal-line');
   }
 }
 
 /** The ball's collision with the players: a touch, a tackle, a keeper's hands. */
 function resolveBallContacts(state, dt) {
   const ball = state.ball;
+  // The owner is the player the ball is actually at the feet of. If the ball has run away
+  // from whoever touched it last, there is no owner and anybody may pick it up.
+  const owner = ballOwner(state);
 
+  // The player who has the ball keeps it while it stays within their reach. The ball is
+  // only picked up by somebody else once it is loose, so a game is won by getting the ball
+  // and holding it, not by standing near it.
+  const ownerHasIt = owner !== null;
+
+  // The players who can get to the ball are put in order of how near they are, so that
+  // two players arriving together are resolved by who got there first.
+  const near = [];
   for (const p of state.players) {
+    const reach = p.role === 'keeper' ? PLAYER.keeperReach : PLAYER.controlRadius;
+    const d = dist(p.x, p.y, ball.x, ball.y);
+    if (d < reach + BALL.radius + PLAYER.radius) near.push({ p, d });
+  }
+  near.sort((a, b) => a.d - b.d);
+
+  for (const { p } of near) {
     const reach = p.role === 'keeper' ? PLAYER.keeperReach : PLAYER.controlRadius;
     const d = dist(p.x, p.y, ball.x, ball.y);
     const touching = ball.z <= PLAYER.radius + 0.35;
 
-    if (touching && d < reach + BALL.radius && p.touchTimer <= 0) {
+    // The owner keeps the ball; everybody else may only pick up a loose one. A keeper is
+    // the exception: their hands can take a ball that is on its way in, which is how a
+    // shot is saved.
+    const mayTake = p === owner || !ownerHasIt || p.role === 'keeper';
+    // A player who is carrying the ball may not touch it again straight away, but a player
+    // who has decided to pass it or shoot it does not have to wait: the decision is what
+    // the touch is for.
+    const acting = p.action === 'shoot' || p.action === 'pass' || p.action === 'clear' || p.action === 'keeperClear';
+    const canTouch = acting || p.touchTimer <= 0;
+    if (touching && d < reach + BALL.radius && canTouch && mayTake) {
+      // A keeper meeting a ball that is coming at them fast cannot hold it: the ball is
+      // pushed away, and the crowd sees a save.
+      if (p.role === 'keeper' && ballSpeed(ball) > 11 && p !== owner) {
+        parryBall(state, p);
+        continue;
+      }
       handleTouch(state, p);
       continue;
     }
 
-    // A body in the way of the ball, at speed, pushes it.
+    // A body in the way of the ball pushes it, at the pace of that body. The push is only
+    // as big as the closing speed, so a ball cannot be punted away every time a player
+    // brushes past it.
     if (touching && d < PLAYER.radius + BALL.radius) {
-      const push = 26;
-      const dx = (ball.x - p.x) / (d || 1);
-      const dy = (ball.y - p.y) / (d || 1);
-      ball.vx = ball.vx * 0.35 + dx * push;
-      ball.vy = ball.vy * 0.35 + dy * push;
+      const nx = (ball.x - p.x) / (d || 1);
+      const ny = (ball.y - p.y) / (d || 1);
+      // How fast the body is closing on the ball, along the line between them. A body only
+      // pushes a ball that is moving away more slowly than the body is coming: a ball that
+      // has just been struck is not shoved back by the boot that struck it.
+      const closing = (p.vx - ball.vx) * nx + (p.vy - ball.vy) * ny;
+      if (closing < 0 && -closing > 2) {
+        const impulse = -closing * 0.45;
+        ball.vx += nx * impulse;
+        ball.vy += ny * impulse;
+        if (!ownerHasIt || p === owner) {
+          ball.lastTouch = p;
+          ball.lastTouchTeam = p.team;
+        }
+      }
+    }
+  }
+
+  // A player who is carrying the ball keeps it at their feet: the ball is placed just in
+  // front of them every step, so that it travels with them instead of running away. A
+  // ball that has just been struck or passed is not carried, so it is left to travel.
+  if (owner && owner.action === 'carry' && ballSpeed(ball) < 6) {
+    const speed = Math.max(owner.speed, 4);
+    const dx = owner.vx !== 0 || owner.vy !== 0 ? owner.vx : 0;
+    const dy = owner.vy !== 0 ? owner.vy : 0;
+    const d = Math.hypot(dx, dy);
+    if (d > 0.1) {
+      const ux = dx / d;
+      const uy = dy / d;
+      const ahead = PLAYER.radius + BALL.radius * 0.55;
+      ball.x = owner.x + ux * ahead;
+      ball.y = owner.y + uy * ahead;
+      ball.vx = ux * speed;
+      ball.vy = uy * speed;
+    }
+  }
+
+  resolveTackles(state);
+}
+
+/**
+ * The player the ball is at the feet of, or null when the ball is loose. The last player to
+ * touch the ball is the owner only while the ball is still within their reach.
+ */
+function ballOwner(state) {
+  const ball = state.ball;
+  const last = ball.lastTouch;
+  if (!last) return null;
+  const reach = (last.role === 'keeper' ? PLAYER.keeperReach : PLAYER.controlRadius) + BALL.radius;
+  if (dist(last.x, last.y, ball.x, ball.y) > reach + 0.3) return null;
+  return last;
+}
+
+/**
+ * A keeper's save: the ball is pushed away from the goal, along the line between the
+ * keeper and the ball, and the crowd is told.
+ */
+function parryBall(state, keeper) {
+  const ball = state.ball;
+  const dx = (ball.x - keeper.x) / (dist(keeper.x, keeper.y, ball.x, ball.y) || 1);
+  const dy = (ball.y - keeper.y) / (dist(keeper.x, keeper.y, ball.x, ball.y) || 1);
+  const away = keeper.team === 'home' ? 1 : -1;
+  // The ball goes out to the side, away from the goal.
+  ball.vx = away * (4 + Math.abs(dx) * 6);
+  ball.vy = (dy >= 0 ? 1 : -1) * 9;
+  ball.vz = 3.2;
+  ball.z = Math.max(ball.z, 0.2);
+  ball.lastTouch = keeper;
+  ball.lastTouchTeam = keeper.team;
+  keeper.touchTimer = PLAYER.touchCooldown;
+  state.lastEvent = EVENT.SAVE;
+  state.lastEventTeam = keeper.team;
+  state.banner = { text: 'SAVED!', sub: `${keeper.name} pushes it away`, timer: 1.5 };
+}
+
+/**
+ * The tackle: a player who is close to the ball's owner and moving at them can win it.
+ * Winning it cleanly gives the ball to the tackler; a mistimed tackle gives it to the
+ * owner instead. Either way the ball is loose for a moment.
+ */
+function resolveTackles(state) {
+  const ball = state.ball;
+  const owner = ballOwner(state);
+  if (!owner) return;
+
+  // The players who can make a challenge are put in order of how near they are to the
+  // owner, so that when two players arrive at the same time the one who got there first
+  // makes the challenge, rather than the one who comes first in the list of players.
+  const challengers = [];
+  for (const p of state.players) {
+    if (p.team === owner.team) continue;
+    if (p.tackleTimer > 0) continue;
+    if (p.touchTimer > 0) continue;
+    // A tackle is a lunge: the player has to be going at the ball.
+    if (p.speed < 4) continue;
+    const d = dist(p.x, p.y, owner.x, owner.y);
+    if (d > PLAYER.tackleRadius + PLAYER.radius) continue;
+    // The player has to be going towards the ball, not merely standing near it. A player
+    // holding their position is not making a challenge.
+    const towards = (p.vx * (owner.x - p.x) + p.vy * (owner.y - p.y)) / (d || 1);
+    if (towards < 0.5) continue;
+    // Only one challenge at a time for the whole side: a scramble of six lunging players
+    // is not a football match.
+    if (state.challengeTimer > 0) continue;
+    challengers.push({ p, d });
+  }
+  if (challengers.length === 0) return;
+  challengers.sort((a, b) => a.d - b.d);
+
+  {
+    const { p, d } = challengers[0];
+
+    p.tackleTimer = PLAYER.tackleCooldown;
+    state.challengeTimer = PLAYER.challengeCooldown;
+    state.tackles[p.team] += 1;
+    state.lastEvent = EVENT.TACKLE;
+    state.lastEventTeam = p.team;
+
+    // The tackler wins the ball if they got there first.
+    const won = d < PLAYER.tackleRadius * 0.7;
+    if (won) {
       ball.lastTouch = p;
       ball.lastTouchTeam = p.team;
+      // The ball breaks away from the challenge.
+      const dx = (ball.x - p.x) / (d || 1);
+      const dy = (ball.y - p.y) / (d || 1);
+      ball.vx = dx * 6;
+      ball.vy = dy * 6;
+      ball.vz = 0;
+      p.touchTimer = PLAYER.touchCooldown;
+      owner.touchTimer = PLAYER.touchCooldown;
+    } else {
+      // A mistimed challenge knocks the ball loose the other way.
+      const dx = (ball.x - owner.x) / (d || 1);
+      const dy = (ball.y - owner.y) / (d || 1);
+      ball.vx = dx * 4;
+      ball.vy = dy * 4;
+      p.touchTimer = PLAYER.touchCooldown;
     }
   }
 }
@@ -335,8 +547,8 @@ function resolveBallContacts(state, dt) {
 function handleTouch(state, p) {
   const ball = state.ball;
   const action = p.action;
-  const attackingRight = p.team === 'home';
-  const goalX = attackingRight ? PITCH.width : 0;
+  const attackingRight = attacksRight(state, p.team);
+  const goalX = targetGoalX(state, p.team);
 
   if (action === 'shoot') {
     const aim = p.aim ?? { x: goalX, y: PITCH.height / 2 };
@@ -384,13 +596,32 @@ function handleTouch(state, p) {
     return;
   }
 
-  // Otherwise the player takes the ball along with them: it sits at their feet.
+  if (action === 'keeperClear') {
+    // A keeper with nobody to pass to puts the ball up the pitch along the ground, so
+    // that it reaches a team-mate rather than sailing over everybody and coming back.
+    const dir = attackingRight ? 1 : -1;
+    kickBall(ball, dir, (PITCH.height / 2 - p.y) * 0.06, KICK.clearSpeed * 0.75, 0, p);
+    p.touchTimer = PLAYER.touchCooldown;
+    state.lastEvent = EVENT.PASS;
+    state.lastEventTeam = p.team;
+    return;
+  }
+
+  // Otherwise the player takes the ball along with them: it sits at their feet. The ball
+  // is placed just in front of the player and given their own pace, so that it stays at
+  // their feet instead of running away from them.
   const speed = Math.max(p.speed, 4);
   const dx = p.vx !== 0 || p.vy !== 0 ? p.vx : (attackingRight ? 1 : -1);
   const dy = p.vy !== 0 ? p.vy : 0;
   const d = Math.hypot(dx, dy) || 1;
-  ball.vx = (dx / d) * speed * 1.08;
-  ball.vy = (dy / d) * speed * 1.08;
+  const ux = dx / d;
+  const uy = dy / d;
+  // The ball is at the player's feet, a little ahead of them in the way they are running.
+  const ahead = PLAYER.radius + BALL.radius * 0.55;
+  ball.x = p.x + ux * ahead;
+  ball.y = p.y + uy * ahead;
+  ball.vx = ux * speed;
+  ball.vy = uy * speed;
   ball.vz = 0;
   ball.z = 0.02;
   ball.lastTouch = p;
@@ -433,17 +664,16 @@ function scoreGoal(state, scoringTeam) {
  * over the goal line is a corner if it was the attacking side's own doing, and a goal kick
  * for the defending side otherwise.
  */
-function outOfPlay(state, side, kind) {
+function outOfPlay(state, goalX, kind) {
   const ball = state.ball;
   const lastTeam = ball.lastTouchTeam ?? 'home';
   const otherTeam = lastTeam === 'home' ? 'away' : 'home';
 
-  // Which goal line it left by: the one at `side`.
-  const goalX = side === 'home' ? 0 : PITCH.width;
-  const dir = side === 'home' ? 1 : -1;
+  // Which goal line it left by: the one at `goalX`.
+  const dir = goalX === 0 ? 1 : -1;
 
-  // The side that took the last touch was attacking this goal if they were moving towards it.
-  const attackingThatGoal = lastTeam === 'home' ? side === 'away' : side === 'home';
+  // The side that took the last touch was attacking this goal if they were attacking it.
+  const attackingThatGoal = lastTeam === teamAttackingGoal(state, goalX);
 
   let restartX;
   let restartY;

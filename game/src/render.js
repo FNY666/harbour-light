@@ -276,7 +276,12 @@ function drawPitch(ctx, width, height, time) {
   }
 }
 
-/** The two goals: the frame and the net. */
+/**
+ * The two goals: a frame, a net and the shadow they cast on the grass.
+ *
+ * The goal is drawn as a box standing on the goal line, so it reads as a goal and not as a
+ * stripe: two uprights, a bar, and the net going back to the crossbar's height.
+ */
 function drawGoals(ctx, width, height) {
   const { scale } = layoutFor(width, height);
   for (const side of ['home', 'away']) {
@@ -288,35 +293,27 @@ function drawGoals(ctx, width, height) {
     const backBottom = project(goalX + dir * PITCH.goalDepth, PITCH.height / 2 + PITCH.goalWidth / 2, scale, width, height);
     const rise = PITCH.goalHeight * scale;
 
-    // The shadow the goal casts on the grass.
-    ctx.fillStyle = 'rgba(0,0,0,0.24)';
+    // The net, as a translucent panel behind the mouth, then the mesh over it.
+    ctx.save();
     ctx.beginPath();
     ctx.moveTo(mouthTop.x, mouthTop.y);
-    ctx.lineTo(backTop.x, backTop.y);
-    ctx.lineTo(backBottom.x, backBottom.y);
     ctx.lineTo(mouthBottom.x, mouthBottom.y);
+    ctx.lineTo(backBottom.x, backBottom.y - rise);
+    ctx.lineTo(backTop.x, backTop.y - rise);
     ctx.closePath();
+    ctx.fillStyle = 'rgba(226,240,255,0.16)';
     ctx.fill();
 
-    // The net: a mesh drawn as a fan of lines.
-    ctx.save();
-    ctx.strokeStyle = GROUND.net;
+    ctx.strokeStyle = 'rgba(226,240,255,0.5)';
     ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(mouthTop.x, mouthTop.y);
-    ctx.lineTo(backTop.x, backTop.y);
-    ctx.lineTo(backBottom.x, backBottom.y);
-    ctx.lineTo(mouthBottom.x, mouthBottom.y);
-    ctx.closePath();
-    ctx.stroke();
-
-    const netLines = 9;
+    // The mesh: the lines across the net and the ones running back.
+    const netLines = 8;
     for (let i = 1; i < netLines; i += 1) {
       const t = i / netLines;
       const topX = mouthTop.x + (backTop.x - mouthTop.x) * t;
-      const topY = mouthTop.y + (backTop.y - mouthTop.y) * t;
+      const topY = mouthTop.y + (backTop.y - mouthTop.y) * t - rise;
       const botX = mouthBottom.x + (backBottom.x - mouthBottom.x) * t;
-      const botY = mouthBottom.y + (backBottom.y - mouthBottom.y) * t;
+      const botY = mouthBottom.y + (backBottom.y - mouthBottom.y) * t - rise;
       ctx.beginPath();
       ctx.moveTo(topX, topY);
       ctx.lineTo(botX, botY);
@@ -326,21 +323,51 @@ function drawGoals(ctx, width, height) {
       const t = i / 4;
       ctx.beginPath();
       ctx.moveTo(mouthTop.x + (backTop.x - mouthTop.x) * t, mouthTop.y + (backTop.y - mouthTop.y) * t);
-      ctx.lineTo(mouthBottom.x + (backBottom.x - mouthBottom.x) * t, mouthBottom.y + (backBottom.y - mouthBottom.y) * t);
+      ctx.lineTo(mouthTop.x + (backTop.x - mouthTop.x) * t, mouthTop.y + (backTop.y - mouthTop.y) * t - rise);
+      ctx.moveTo(mouthBottom.x + (backBottom.x - mouthBottom.x) * t, mouthBottom.y + (backBottom.y - mouthBottom.y) * t);
+      ctx.lineTo(mouthBottom.x + (backBottom.x - mouthBottom.x) * t, mouthBottom.y + (backBottom.y - mouthBottom.y) * t - rise);
       ctx.stroke();
     }
+    // The back of the net.
+    ctx.beginPath();
+    ctx.moveTo(backTop.x, backTop.y - rise);
+    ctx.lineTo(backBottom.x, backBottom.y - rise);
+    ctx.lineTo(backBottom.x, backBottom.y);
+    ctx.lineTo(backTop.x, backTop.y);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(226,240,255,0.10)';
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
 
-    // The posts and the bar.
-    ctx.strokeStyle = GROUND.post;
-    ctx.lineWidth = Math.max(2.2, 0.3 * scale);
+    // The shadow the goal casts on the grass.
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
     ctx.beginPath();
+    ctx.moveTo(mouthTop.x, mouthTop.y);
+    ctx.lineTo(backTop.x, backTop.y);
+    ctx.lineTo(backBottom.x, backBottom.y);
+    ctx.lineTo(mouthBottom.x, mouthBottom.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // The posts and the bar, drawn last so they sit in front of the net.
+    ctx.strokeStyle = GROUND.post;
+    ctx.lineWidth = Math.max(2.4, 0.34 * scale);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    // The two uprights.
     ctx.moveTo(mouthTop.x, mouthTop.y);
     ctx.lineTo(mouthTop.x, mouthTop.y - rise);
     ctx.moveTo(mouthBottom.x, mouthBottom.y);
     ctx.lineTo(mouthBottom.x, mouthBottom.y - rise);
+    // The bar across the front.
     ctx.moveTo(mouthTop.x, mouthTop.y - rise);
     ctx.lineTo(mouthBottom.x, mouthBottom.y - rise);
+    // The bar's supports going back.
+    ctx.moveTo(mouthTop.x, mouthTop.y - rise);
+    ctx.lineTo(backTop.x, backTop.y - rise);
+    ctx.moveTo(mouthBottom.x, mouthBottom.y - rise);
+    ctx.lineTo(backBottom.x, backBottom.y - rise);
     ctx.stroke();
   }
 }

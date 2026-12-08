@@ -1,6 +1,6 @@
 // The main loop: the game reads the keyboard, steps the match and draws the world.
 
-import { KICK, MATCH, PITCH, PLAYER } from './config.js';
+import { KICK, MATCH, PITCH, PLAYER, targetGoalX } from './config.js';
 import { createRandom } from './random.js';
 import { createInput, KEYMAP } from './input.js';
 import { createAudio } from './audio.js';
@@ -79,9 +79,8 @@ export function startGame(canvas, options = {}) {
   function aimPoint() {
     const p = state.controlled;
     if (!p) return { x: PITCH.width, y: PITCH.height / 2 };
-    const attackingRight = p.team === 'home';
     if (input.state.hasAim) return input.state.aim;
-    return { x: attackingRight ? PITCH.width : 0, y: PITCH.height / 2 };
+    return { x: targetGoalX(state, p.team), y: PITCH.height / 2 };
   }
 
   /** Turn the mouse's position on the canvas into a point on the pitch. */

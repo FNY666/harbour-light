@@ -2,7 +2,7 @@
 // simple autopilot at the keyboard, so the frames are what a short match really looks like
 // and the same seed always gives the same frame.
 
-import { KICK, MATCH, PITCH } from './config.js';
+import { KICK, MATCH, PITCH, attacksRight, targetGoalX } from './config.js';
 import { createMatch, EVENT, PHASE, stepMatch } from './match.js';
 import { byDistanceToBall } from './players.js';
 
@@ -18,8 +18,7 @@ export function autopilotInput(state) {
   if (!p) return { x: 0, y: 0, sprint: false };
 
   const ball = state.ball;
-  const attackingRight = p.team === 'home';
-  const goalX = attackingRight ? PITCH.width : 0;
+  const goalX = targetGoalX(state, p.team);
   const toGoal = Math.hypot(goalX - ball.x, PITCH.height / 2 - ball.y);
   const angleOff = Math.abs(ball.y - PITCH.height / 2) / Math.max(6, toGoal);
 
@@ -27,8 +26,11 @@ export function autopilotInput(state) {
   const hasBall = Math.hypot(ball.x - p.x, ball.y - p.y) < 1.9;
 
   if (hasBall) {
-    // Shoot when the goal is in front.
-    if (toGoal < 26 && angleOff < 0.5) {
+    // Shoot when the goal is in front, but not every time the player is in range: a
+    // striker who shoots from thirty metres every time is not playing football.
+    state.pilotShot = (state.pilotShot ?? 0) + 1 / 60;
+    if (toGoal < 18 && angleOff < 0.5 && state.pilotShot > 0.7) {
+      state.pilotShot = 0;
       return {
         x: 0,
         y: 0,
@@ -37,10 +39,15 @@ export function autopilotInput(state) {
         aim: { x: goalX, y: PITCH.height / 2 + (ball.y - PITCH.height / 2) * 0.2 },
       };
     }
-    // Otherwise pass to the best team-mate ahead.
-    const mate = findMate(state, p);
-    if (mate) {
-      return { x: 0, y: 0, sprint: false, action: 'pass', aim: { x: mate.x, y: mate.y } };
+    // Otherwise pass to the best team-mate ahead, but not on every tick: a player who
+    // passes the ball every time they touch it is not playing football.
+    state.pilotThought = (state.pilotThought ?? 0) + 1 / 60;
+    if (state.pilotThought > 0.55) {
+      state.pilotThought = 0;
+      const mate = findMate(state, p);
+      if (mate) {
+        return { x: 0, y: 0, sprint: false, action: 'pass', aim: { x: mate.x, y: mate.y } };
+      }
     }
     // Or carry it.
     const dx = goalX - p.x;
@@ -62,12 +69,12 @@ export function autopilotInput(state) {
 
 /** The nearest team-mate that is ahead of the ball and in space. */
 function findMate(state, p) {
-  const attackingRight = p.team === 'home';
+  const right = attacksRight(state, p.team);
   let best = null;
   let bestScore = -Infinity;
   for (const mate of state.players) {
     if (mate.team !== p.team || mate === p || mate.role === 'keeper') continue;
-    const forward = attackingRight ? mate.x - p.x : p.x - mate.x;
+    const forward = right ? mate.x - p.x : p.x - mate.x;
     if (forward < 1) continue;
     let space = 14;
     for (const opp of state.players) {
@@ -85,46 +92,60 @@ function findMate(state, p) {
 
 /**
  * Set up the named scene and return the screen that is drawn over it.
- * `name` is one of start, play, shot or end.
+ * `name` is one of start, play, goal, shot or end.
  */
 export function stageShot(name, seed = 1) {
   const state = createMatch(seed);
-  const limit = name === 'end' ? MATCH.durationSec + 4 : name === 'play' ? 34 : 6;
 
-  for (let i = 0; i < limit / STEP; i += 1) {
-    // The pilot takes over the controlled player.
-    const input = autopilotInput(state);
-    stepMatch(state, STEP, input);
+  if (name === 'start') {
+    // The title card sits over a match that has not begun: the sides are in their places.
+    for (let i = 0; i < 6 / STEP; i += 1) stepMatch(state, STEP, autopilotInput(state));
+    // No banner over the title card: the card is the thing on the screen.
+    state.banner = null;
+    return { state, screen: 'title' };
+  }
+
+  if (name === 'goal') {
+    // The frame is caught just after a goal: the banner is up and the crowd is on its feet.
+    for (let i = 0; i < 60 * 220; i += 1) {
+      stepMatch(state, STEP, autopilotInput(state));
+      if (state.phase === PHASE.GOAL) break;
+    }
+    // The banner is held up for the frame.
+    if (state.banner) state.banner.timer = 2.6;
+    return { state, screen: 'play' };
+  }
+
+  if (name === 'end') {
+    // The match is played right through to the final whistle.
+    for (let i = 0; i < 60 * 400; i += 1) {
+      stepMatch(state, STEP, autopilotInput(state));
+      if (state.phase === PHASE.FULL_TIME) break;
+    }
+    return { state, screen: 'full' };
+  }
+
+  if (name === 'shot') {
+    // The match is played on, then a shot is struck and the frame is caught a moment later.
+    for (let i = 0; i < 40 / STEP; i += 1) stepMatch(state, STEP, autopilotInput(state));
+    const p = state.controlled;
+    if (p) {
+      p.action = 'shoot';
+      p.aim = { x: targetGoalX(state, p.team), y: PITCH.height / 2 };
+      p.charge = 0.85;
+    }
+    for (let i = 0; i < 14; i += 1) stepMatch(state, STEP, autopilotInput(state));
+    return { state, screen: 'play' };
+  }
+
+  // The play scene: the match runs on with the pilot playing the human's side.
+  for (let i = 0; i < 95 / STEP; i += 1) {
+    stepMatch(state, STEP, autopilotInput(state));
     // The ball's owner changes hands, and the possession is counted.
     if (state.ball.lastTouchTeam) {
       state.possessionTime[state.ball.lastTouchTeam] += STEP;
     }
     if (state.phase === PHASE.FULL_TIME) break;
-  }
-
-  if (name === 'start') {
-    return { state, screen: 'title' };
-  }
-  if (name === 'end') {
-    // The card is shown when the match is over; if it has not finished, run it on.
-    if (state.phase !== PHASE.FULL_TIME) {
-      for (let i = 0; i < 120; i += 1) {
-        stepMatch(state, STEP, autopilotInput(state));
-        if (state.phase === PHASE.FULL_TIME) break;
-      }
-    }
-    return { state, screen: 'full' };
-  }
-  if (name === 'shot') {
-    // A frame with a shot in the air: the ball is struck and the scene is caught a moment later.
-    const p = state.controlled;
-    if (p) {
-      p.action = 'shoot';
-      p.aim = { x: p.team === 'home' ? PITCH.width : 0, y: PITCH.height / 2 };
-      p.charge = 0.85;
-    }
-    for (let i = 0; i < 14; i += 1) stepMatch(state, STEP, autopilotInput(state));
-    return { state, screen: 'play' };
   }
   return { state, screen: 'play' };
 }
