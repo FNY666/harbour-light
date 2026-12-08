@@ -4,7 +4,7 @@
 import { startGame } from './main.js';
 import { stageShot } from './shots.js';
 import { createMatch, stepMatch } from './match.js';
-import { drawGame } from './render.js';
+import { drawGame, drawSidePanel } from './render.js';
 import { PITCH, targetGoalX } from './config.js';
 import { SCREEN, drawFullTime, drawTitle } from './screens.js';
 import { scorerLines } from './commentary.js';
@@ -46,6 +46,9 @@ function drawScene(name, seed) {
     opts.charge = p.action === 'shoot' ? (p.charge ?? 0) : 0;
   }
   drawGame(ctx, state, w, h, 12.5, opts);
+  // The panel with the player's stamina and the match's numbers is on the screen while
+  // the game is being played, so the still frames carry it too.
+  if (screen === 'play') drawSidePanel(ctx, state, w, h, true);
 
   if (screen === 'title') {
     drawTitle(ctx, state, w, h, 12.5);
